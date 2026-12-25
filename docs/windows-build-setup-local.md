@@ -31,6 +31,14 @@ Microsoft 官方安装器已下载并验证 Authenticode 签名有效：
 
 不需要提供 GitHub Token、密码、私钥或管理员密码。UAC 与安装器交互由用户本人完成。
 
+## 已经准备好的部分
+
+- Windows GitHub CLI 已登录，个人私有仓库已创建。
+- 已单独安装 Rust `1.95.0-x86_64-pc-windows-msvc`，并安装 `rustfmt`、`clippy`，未修改系统 PATH。
+- 已按锁文件使用 pnpm 10.12.3 完成前端依赖安装。
+- `pnpm run typecheck` 已通过。
+- `pnpm run build:renderer` 已通过；Vite 给出的资源块大小提示不影响本次前端构建成功。
+
 ## 安装后开发者负责
 
 1. 用 `vswhere` 定位 C++ 工具链和 Windows SDK，用 `VsDevCmd.bat` 建立当前构建进程的环境。
