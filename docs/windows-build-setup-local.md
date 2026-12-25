@@ -2,6 +2,20 @@
 
 更新：2026-12-25。
 
+## 安装后验证结果
+
+用户已完成安装，`vswhere` 确认完整、可启动且无需重启。安装位置为 `D:\software\Microsoft Visual Studio`，MSVC 工具版本 14.44.35207，Windows SDK 10.0.26100.0；Tauri 环境检查确认 MSVC、Rust 1.95 与 WebView2 均可用。
+
+已实际完成完整桌面 Release 构建（不是实验组件或 `cargo check`），首次耗时 9 分 24 秒：
+
+- EXE：`src-tauri/target/release/cc-switch.exe`，约 55.8 MiB，已校验为 x64 Windows GUI PE。
+- MSI：`src-tauri/target/release/bundle/msi/CC Switch_4.0.61_x64_en-US.msi`，约 19.23 MiB。
+- 可复现入口：`scripts/Build-WindowsLocal.ps1`，可加 `-PrepareFrontend` 与 `-Bundle`。
+
+WiX 自动下载曾超时，现已通过本机网络代理下载，并与 Tauri 2.12.4 源码中固定的 SHA-256 校验一致后放入用户缓存。重复打包曾提示二进制类型标记已不存在，本地验收包改用 `--no-binary-patching`；本地包禁用 updater 签名产物且不使用官方签名密钥，不用于官方更新分发。
+
+构建日志：`D:\Code\Worker\.brimdeck-tools\cc-msvc-release-build.log`；打包日志：同目录 `cc-msvc-msi-bundle.log`。本次没有安装 MSI、替换日常程序或启动新 EXE；GUI 运行行为与二开功能集成仍需后续独立验收。下文的缺少组件和手动安装说明是此前背景，当前已解除。
+
 ## 仓库
 
 - 个人私有仓库：<https://github.com/Trees-23/cc-switch-custom>。
