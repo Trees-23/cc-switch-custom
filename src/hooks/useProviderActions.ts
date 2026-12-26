@@ -1,3 +1,4 @@
+import { environmentFor } from "@/lib/executionEnvironment";
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
@@ -63,7 +64,7 @@ export function useProviderActions(
   // Claude 插件同步逻辑
   const syncClaudePlugin = useCallback(
     async (provider: Provider) => {
-      if (activeApp !== "claude") return;
+      if (activeApp !== "claude" || environmentFor(activeApp)) return;
 
       try {
         const settings = await settingsApi.get();
@@ -264,6 +265,13 @@ export function useProviderActions(
       try {
         const result = await switchProviderMutation.mutateAsync(provider.id);
         await syncClaudePlugin(provider);
+        if (environmentFor(activeApp)) {
+          if (result.warnings?.includes("environment_restart_required"))
+            toast.info("请在所选环境中重启客户端后使用新配置", {
+              duration: 4500,
+            });
+          return;
+        }
 
         // Surface switch warnings by code — a generic "backfill failed"
         // message for an auth-cleanup warning would point the user at the

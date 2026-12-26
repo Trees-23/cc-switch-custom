@@ -39,6 +39,7 @@ export const MODE_TONE: Record<
 };
 
 interface ModeTabsProps {
+  disabledModes?: AppMode[];
   modes: AppMode[];
   active: AppMode;
   view: AppMode;
@@ -61,6 +62,7 @@ interface ModeTabsProps {
  * 模式 tab 保留文字、不挂提示；右侧的故障转移、路由设置是纯图标 + HoverTip。
  */
 export function ModeTabs({
+  disabledModes,
   modes,
   active,
   view,
@@ -98,6 +100,10 @@ export function ModeTabs({
             <button
               key={mode}
               type="button"
+              disabled={disabledModes?.includes(mode)}
+              title={
+                disabledModes?.includes(mode) ? "双环境路由适配中" : undefined
+              }
               aria-pressed={selected}
               onClick={() => onView(mode)}
               className={cn(

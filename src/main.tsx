@@ -121,6 +121,17 @@ async function bootstrap() {
     reportFrontendError("get_init_error", e);
   }
 
+  try {
+    const { initializeExecutionEnvironments } = await import(
+      "@/lib/executionEnvironment"
+    );
+    await initializeExecutionEnvironments();
+  } catch (error) {
+    reportFrontendError("execution_environment_init", error);
+    document.getElementById("root")!.textContent =
+      "无法读取配置环境，请重启 CC Switch 后重试";
+    return;
+  }
   initializeWindowActivity();
   initializeInputModality();
 

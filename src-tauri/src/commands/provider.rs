@@ -639,6 +639,39 @@ pub async fn queryProviderUsage(
     inner
 }
 
+#[tauri::command]
+pub async fn query_environment_provider_usage(
+    state: State<'_, AppState>,
+    copilot_state: State<'_, CopilotAuthState>,
+    xai_state: State<'_, XaiOAuthState>,
+    environment: crate::execution_environment::registry::EnvironmentSelection,
+    tool: crate::execution_environment::EnvironmentTool,
+    id: String,
+) -> Result<crate::provider::UsageResult, String> {
+    let target_id = id.clone();
+    let provider = run_db_task(&state, move |state| {
+        super::execution_environment::with_environment(state, environment, tool, |source| {
+            source
+                .snapshot()?
+                .providers
+                .get(&target_id)
+                .cloned()
+                .ok_or_else(|| AppError::Message("该环境中不存在此供应商".into()))
+        })
+    })
+    .await?;
+    query_provider_usage_for_row(
+        &state,
+        &copilot_state,
+        &xai_state,
+        tool.app_type(),
+        &id,
+        Some(&provider),
+        true,
+    )
+    .await
+}
+
 /// Resolve `(base_url, api_key)` for native usage queries, delegating to the
 /// per-app resolver on `Provider`. Missing provider → empty credentials.
 fn resolve_native_credentials(app_type: &AppType, provider: Option<&Provider>) -> (String, String) {
@@ -698,6 +731,27 @@ async fn query_provider_usage_inner(
     let provider = providers
         .get(provider_id)
         .map_err(|e| format!("Failed to get providers: {e}"))?;
+    query_provider_usage_for_row(
+        state,
+        copilot_state,
+        xai_state,
+        app_type,
+        provider_id,
+        provider,
+        false,
+    )
+    .await
+}
+
+async fn query_provider_usage_for_row(
+    state: &AppState,
+    copilot_state: &CopilotAuthState,
+    xai_state: &XaiOAuthState,
+    app_type: AppType,
+    provider_id: &str,
+    provider: Option<&Provider>,
+    scoped: bool,
+) -> Result<crate::provider::UsageResult, String> {
     let usage_script = provider
         .and_then(|p| p.meta.as_ref())
         .and_then(|m| m.usage_script.as_ref());
@@ -705,6 +759,19 @@ async fn query_provider_usage_inner(
         .and_then(|s| s.template_type.as_deref())
         .unwrap_or("");
 
+    if scoped
+        && (template_type == TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION
+            || template_type == TEMPLATE_TYPE_GITHUB_COPILOT
+            || provider.is_some_and(|p| {
+                p.is_github_copilot() || p.has_official_category() || p.uses_proxy_injected_oauth()
+            }))
+    {
+        return Ok(crate::provider::UsageResult {
+            success: false,
+            data: None,
+            error: Some("该认证类型的双环境额度适配尚未完成".into()),
+        });
+    }
     // ── GitHub Copilot 专用路径 ──
     // 新建的 Copilot 反代卡不存用量配置（入口已隐藏），按卡认；托盘按同一规则查它（#10106）。
     let copilot_proxy =
@@ -939,6 +1006,12 @@ async fn query_provider_usage_inner(
     }
 
     // ── 通用 JS 脚本路径 ──
+    if scoped {
+        let provider = provider.ok_or_else(|| "该环境中不存在此供应商".to_owned())?;
+        return super::super::services::provider::query_usage_for_provider(&app_type, provider)
+            .await
+            .map_err(|e| e.to_string());
+    }
     Ok(ProviderService::query_usage(state, app_type, provider_id).await?)
 }
 

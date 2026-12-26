@@ -29,3 +29,53 @@ export const executionEnvironmentsApi = {
     return invoke("get_execution_environment_provider_catalog");
   },
 };
+
+export interface EnvironmentAvailability {
+  enabled: boolean;
+  initial: "windows" | "wsl";
+  wslAvailable: boolean;
+}
+export interface EnvironmentProviderSnapshot {
+  providers: Record<string, import("@/types").Provider>;
+  currentProviderId: string;
+}
+export const environmentProviderApi = {
+  availability: () =>
+    invoke<EnvironmentAvailability>("get_execution_environments"),
+  get: (environment: "windows" | "wsl", tool: EnvironmentTool) =>
+    invoke<EnvironmentProviderSnapshot>("get_environment_providers", {
+      environment,
+      tool,
+    }),
+  switch: (environment: "windows" | "wsl", tool: EnvironmentTool, id: string) =>
+    invoke<import("./providers").SwitchResult>("switch_environment_provider", {
+      environment,
+      tool,
+      id,
+    }),
+  save: (
+    environment: "windows" | "wsl",
+    tool: EnvironmentTool,
+    provider: import("@/types").Provider,
+    editor: unknown,
+    adding: boolean,
+  ) =>
+    invoke<import("./providers").ProviderMutationResult>(
+      "save_environment_provider",
+      { environment, tool, provider, editor, adding },
+    ),
+  delete: (environment: "windows" | "wsl", tool: EnvironmentTool, id: string) =>
+    invoke<boolean>("delete_environment_provider", { environment, tool, id }),
+  editorView: (
+    environment: "windows" | "wsl",
+    tool: EnvironmentTool,
+    settings: unknown,
+    category?: string,
+    meta?: unknown,
+    providerId?: string,
+  ) =>
+    invoke<import("./providers").ProviderEditorView>(
+      "get_environment_provider_editor_view",
+      { environment, tool, settings, category, meta, providerId },
+    ),
+};

@@ -200,16 +200,16 @@ pub async fn query_usage(
     app_type: AppType,
     provider_id: &str,
 ) -> Result<UsageResult, AppError> {
-    let (script_code, timeout, api_key, base_url, access_token, user_id, template_type) = {
-        let provider = load_usage_provider(state, &app_type, provider_id)?;
-        let provider = provider.as_ref().ok_or_else(|| {
-            AppError::localized(
-                "provider.not_found",
-                format!("供应商不存在: {provider_id}"),
-                format!("Provider not found: {provider_id}"),
-            )
-        })?;
+    let provider = load_usage_provider(state, &app_type, provider_id)?
+        .ok_or_else(|| AppError::Message("供应商不存在".into()))?;
+    query_usage_for_provider(&app_type, &provider).await
+}
 
+pub(crate) async fn query_usage_for_provider(
+    app_type: &AppType,
+    provider: &crate::provider::Provider,
+) -> Result<UsageResult, AppError> {
+    let (script_code, timeout, api_key, base_url, access_token, user_id, template_type) = {
         let usage_script = provider
             .meta
             .as_ref()

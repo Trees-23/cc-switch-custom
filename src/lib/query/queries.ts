@@ -1,3 +1,9 @@
+import {
+  environmentFor,
+  environmentTool,
+  useExecutionEnvironment,
+} from "@/lib/executionEnvironment";
+import { environmentProviderApi } from "@/lib/api/executionEnvironments";
 import { useRef } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { providersApi } from "@/lib/api/providers";
@@ -47,39 +53,55 @@ export interface UseProvidersQueryOptions {
  * 供应商列表的查询键与读取函数。App 启动后用它把其他应用的列表预取进缓存，
  * 第一次切过去时直接有数据，不用先画骨架。
  */
-export const providersQueryOptions = (appId: AppId) => ({
-  queryKey: ["providers", appId] as const,
-  // 列表很小：没人订阅时也一直留在缓存里，过了默认的 5 分钟再切过去也不画骨架
-  gcTime: Infinity,
-  // 不设 staleTime：Pi、Kimi、Copilot CLI 等应用的列表现读客户端自己的文件，终端里改完
-  // 切回窗口要立刻重读。只想复用缓存的地方（如授权中心）在自己的订阅上加 staleTime。
-  queryFn: async (): Promise<ProvidersQueryData> => {
-    let providers: Record<string, Provider> = {};
-    let currentProviderId = "";
+export const providersQueryOptions = (appId: AppId) => {
+  const environment = environmentFor(appId);
+  return {
+    queryKey: environment
+      ? (["providers", appId, "environment", environment] as const)
+      : (["providers", appId] as const),
+    // 列表很小：没人订阅时也一直留在缓存里，过了默认的 5 分钟再切过去也不画骨架
+    gcTime: Infinity,
+    // 不设 staleTime：Pi、Kimi、Copilot CLI 等应用的列表现读客户端自己的文件，终端里改完
+    // 切回窗口要立刻重读。只想复用缓存的地方（如授权中心）在自己的订阅上加 staleTime。
+    queryFn: async (): Promise<ProvidersQueryData> => {
+      if (environment) {
+        const result = await environmentProviderApi.get(
+          environment,
+          environmentTool(appId),
+        );
+        return {
+          providers: sortProviders(result.providers),
+          currentProviderId: result.currentProviderId,
+        };
+      }
+      let providers: Record<string, Provider> = {};
+      let currentProviderId = "";
 
-    try {
-      providers = await providersApi.getAll(appId);
-    } catch (error) {
-      console.error("获取供应商列表失败:", error);
-    }
+      try {
+        providers = await providersApi.getAll(appId);
+      } catch (error) {
+        console.error("获取供应商列表失败:", error);
+      }
 
-    try {
-      currentProviderId = await providersApi.getCurrent(appId);
-    } catch (error) {
-      console.error("获取当前供应商失败:", error);
-    }
+      try {
+        currentProviderId = await providersApi.getCurrent(appId);
+      } catch (error) {
+        console.error("获取当前供应商失败:", error);
+      }
 
-    return {
-      providers: sortProviders(providers),
-      currentProviderId,
-    };
-  },
-});
+      return {
+        providers: sortProviders(providers),
+        currentProviderId,
+      };
+    },
+  };
+};
 
 export const useProvidersQuery = (
   appId: AppId,
   options?: UseProvidersQueryOptions,
 ): UseQueryResult<ProvidersQueryData> => {
+  useExecutionEnvironment();
   const { isProxyRunning = false } = options || {};
 
   // 不设 keepPreviousData：键只随应用变化，占位数据就是上一个应用的列表，
@@ -243,6 +265,8 @@ export const useUsageQuery = (
   appId: AppId,
   options?: UseUsageQueryOptions,
 ) => {
+  useExecutionEnvironment();
+  const environment = environmentFor(appId);
   const { enabled = true, autoQueryInterval = 0 } = options || {};
 
   // 计算 staleTime：如果有自动刷新间隔，使用该间隔；否则默认 5 分钟
@@ -275,6 +299,12 @@ export const useUsageQuery = (
   // Keep-last-good：失败时在 10 分钟窗口内继续展示上一次成功值（见 resolveDisplayUsage）。
   // 每个 hook 实例各持一份 ref（按卡片维度）；ref 写入是幂等的（同份成功重复写无副作用）。
   const lastGoodRef = useRef<LastGoodUsage | null>(null);
+  const scopeRef = useRef("");
+  const scope = `${appId}:${providerId}:${environment ?? "legacy"}`;
+  if (scopeRef.current !== scope) {
+    lastGoodRef.current = null;
+    scopeRef.current = scope;
+  }
   const { data, lastQueriedAt, lastGood } = resolveDisplayUsage(
     query.data,
     query.dataUpdatedAt,

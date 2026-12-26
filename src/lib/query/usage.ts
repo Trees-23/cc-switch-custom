@@ -1,3 +1,4 @@
+import { environmentFor } from "@/lib/executionEnvironment";
 import {
   keepPreviousData,
   useQuery,
@@ -163,7 +164,15 @@ export const usageKeys = {
   limits: (providerId: string, appType: string) =>
     [...usageKeys.all, "limits", providerId, appType] as const,
   script: (providerId: string, appType: string) =>
-    [...usageKeys.all, providerId, appType] as const,
+    environmentFor(appType)
+      ? ([
+          ...usageKeys.all,
+          providerId,
+          appType,
+          "environment",
+          environmentFor(appType),
+        ] as const)
+      : ([...usageKeys.all, providerId, appType] as const),
 };
 
 /** 把 UI 侧的 "all" 哨兵归一成 undefined（后端语义：不过滤）。 */

@@ -1,3 +1,10 @@
+import {
+  environmentFor,
+  environmentTool,
+  runEnvironmentMutation,
+  refuseUnscopedEnvironmentAction,
+} from "@/lib/executionEnvironment";
+import { environmentProviderApi } from "./executionEnvironments";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
@@ -106,10 +113,20 @@ export interface WorkBuddyModelOwner {
 
 export const providersApi = {
   async getAll(appId: AppId): Promise<Record<string, Provider>> {
+    const environment = environmentFor(appId);
+    if (environment)
+      return (
+        await environmentProviderApi.get(environment, environmentTool(appId))
+      ).providers;
     return await invoke("get_providers", { app: appId });
   },
 
   async getCurrent(appId: AppId): Promise<string> {
+    const environment = environmentFor(appId);
+    if (environment)
+      return (
+        await environmentProviderApi.get(environment, environmentTool(appId))
+      ).currentProviderId;
     return await invoke("get_current_provider", { app: appId });
   },
 
@@ -119,6 +136,17 @@ export const providersApi = {
     addToLive?: boolean,
     editorSave?: ProviderEditorSave,
   ): Promise<ProviderMutationResult> {
+    const environment = environmentFor(appId);
+    if (environment)
+      return runEnvironmentMutation(() =>
+        environmentProviderApi.save(
+          environment,
+          environmentTool(appId),
+          provider,
+          editorSave,
+          true,
+        ),
+      );
     return await invoke("add_provider", {
       provider,
       app: appId,
@@ -133,6 +161,20 @@ export const providersApi = {
     originalId?: string,
     editorSave?: ProviderEditorSave,
   ): Promise<ProviderMutationResult> {
+    const environment = environmentFor(appId);
+    if (environment) {
+      if (originalId && originalId !== provider.id)
+        throw new Error("双环境配置的供应商标识不能修改");
+      return runEnvironmentMutation(() =>
+        environmentProviderApi.save(
+          environment,
+          environmentTool(appId),
+          provider,
+          editorSave,
+          false,
+        ),
+      );
+    }
     return await invoke("update_provider", {
       provider,
       app: appId,
@@ -152,6 +194,16 @@ export const providersApi = {
     providerId?: string,
     meta?: ProviderMeta,
   ): Promise<ProviderEditorView> {
+    const environment = environmentFor(appId);
+    if (environment)
+      return environmentProviderApi.editorView(
+        environment,
+        environmentTool(appId),
+        settingsConfig,
+        category,
+        meta,
+        providerId,
+      );
     return await invoke("get_provider_editor_view", {
       app: appId,
       settingsConfig,
@@ -162,16 +214,25 @@ export const providersApi = {
   },
 
   async delete(id: string, appId: AppId): Promise<ProviderMutationResult> {
+    const environment = environmentFor(appId);
+    if (environment) {
+      await runEnvironmentMutation(() =>
+        environmentProviderApi.delete(environment, environmentTool(appId), id),
+      );
+      return { clientConfigChanged: false };
+    }
     return await invoke("delete_provider", { id, app: appId });
   },
 
   /** 库里读不出来的供应商：不在 getAll 里，只能删除 */
   async getUnreadable(appId: AppId): Promise<UnreadableEntry[]> {
+    if (environmentFor(appId)) return [];
     return await invoke("get_unreadable_providers", { app: appId });
   },
 
   /** 将供应商写入对应应用的 live 配置而不改默认模型（kimi、copilot、qoder：「添加」走这里，「切换」走 switch） */
   async addToLiveConfig(id: string, appId: AppId): Promise<boolean> {
+    refuseUnscopedEnvironmentAction(appId);
     return await invoke("add_provider_to_live_config", { id, app: appId });
   },
 
@@ -180,14 +241,21 @@ export const providersApi = {
    * Does NOT delete from database - provider remains in the list
    */
   async removeFromLiveConfig(id: string, appId: AppId): Promise<boolean> {
+    refuseUnscopedEnvironmentAction(appId);
     return await invoke("remove_provider_from_live_config", { id, app: appId });
   },
 
   async switch(id: string, appId: AppId): Promise<SwitchResult> {
+    const environment = environmentFor(appId);
+    if (environment)
+      return runEnvironmentMutation(() =>
+        environmentProviderApi.switch(environment, environmentTool(appId), id),
+      );
     return await invoke("switch_provider", { id, app: appId });
   },
 
   async importDefault(appId: AppId): Promise<boolean> {
+    refuseUnscopedEnvironmentAction(appId);
     return await invoke("import_default_config", { app: appId });
   },
 
@@ -219,6 +287,7 @@ export const providersApi = {
     updates: ProviderSortUpdate[],
     appId: AppId,
   ): Promise<boolean> {
+    refuseUnscopedEnvironmentAction(appId);
     return await invoke("update_providers_sort_order", { updates, app: appId });
   },
 
@@ -252,6 +321,7 @@ export const providersApi = {
   ): Promise<boolean> {
     const { cwd, skipPermissions, extraArgs, agyUseCurrentLogin } =
       options ?? {};
+    refuseUnscopedEnvironmentAction(appId);
     return await invoke("open_provider_terminal", {
       providerId,
       app: appId,

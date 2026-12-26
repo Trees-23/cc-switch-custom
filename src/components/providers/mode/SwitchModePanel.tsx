@@ -1,3 +1,7 @@
+import {
+  environmentFor,
+  useExecutionEnvironment,
+} from "@/lib/executionEnvironment";
 import { createPortal } from "react-dom";
 import { badgeVariants } from "@/components/ui/badge";
 import { HoverTip } from "@/components/ui/hover-tip";
@@ -126,6 +130,8 @@ export function SwitchModePanel({
 }: SwitchModePanelProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  useExecutionEnvironment();
+  const scopedEnvironment = environmentFor(app);
   const appName = APP_DISPLAY_NAME[app];
   const modes = modesFor(app);
 
@@ -140,7 +146,7 @@ export function SwitchModePanel({
   const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     setView(active);
-  }, [app, active]);
+  }, [app, active, scopedEnvironment]);
   useEffect(() => {
     onViewChange?.(app, view);
   }, [app, view, onViewChange]);
@@ -150,7 +156,7 @@ export function SwitchModePanel({
   const { data: settings } = useSettingsQuery();
   const pauseOfficialLogin = useCodexPauseOfficialLogin();
   // Claude Desktop 没有故障转移和路由设置（没有 proxy_config 行）
-  const hasFailover = appHas(app, "localProxy");
+  const hasFailover = !scopedEnvironment && appHas(app, "localProxy");
   const { data: failoverOn = false } = useAutoFailoverEnabled(app, hasFailover);
   const { data: queue } = useFailoverQueue(app, hasFailover);
   const setFailover = useSetAutoFailoverEnabled();
@@ -651,6 +657,7 @@ export function SwitchModePanel({
           statusSlot,
         )}
       <ModeTabs
+        disabledModes={scopedEnvironment ? ["route", "stack"] : undefined}
         modes={modes}
         active={active}
         view={view}

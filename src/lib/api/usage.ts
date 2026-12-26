@@ -1,3 +1,8 @@
+import {
+  environmentFor,
+  environmentTool,
+  refuseUnscopedEnvironmentAction,
+} from "@/lib/executionEnvironment";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   UsageSummary,
@@ -21,6 +26,13 @@ import type { TemplateType } from "@/config/constants";
 export const usageApi = {
   // Provider usage script methods
   query: async (providerId: string, appId: AppId): Promise<UsageResult> => {
+    const environment = environmentFor(appId);
+    if (environment)
+      return invoke("query_environment_provider_usage", {
+        environment,
+        tool: environmentTool(appId),
+        id: providerId,
+      });
     return invoke("queryProviderUsage", { providerId, app: appId });
   },
 
@@ -35,6 +47,7 @@ export const usageApi = {
     userId?: string,
     templateType?: TemplateType,
   ): Promise<UsageResult> => {
+    refuseUnscopedEnvironmentAction(appId);
     return invoke("testUsageScript", {
       providerId,
       app: appId,

@@ -1,3 +1,7 @@
+import {
+  environmentFor,
+  useExecutionEnvironment,
+} from "@/lib/executionEnvironment";
 import { useRef } from "react";
 import {
   notifyManager,
@@ -33,7 +37,16 @@ const REFETCH_INTERVAL = 5 * 60 * 1000; // 5 minutes
 
 export const subscriptionKeys = {
   all: ["subscription"] as const,
-  quota: (appId: AppId) => [...subscriptionKeys.all, "quota", appId] as const,
+  quota: (appId: AppId) =>
+    environmentFor(appId)
+      ? ([
+          ...subscriptionKeys.all,
+          "quota",
+          appId,
+          "environment",
+          environmentFor(appId),
+        ] as const)
+      : ([...subscriptionKeys.all, "quota", appId] as const),
 };
 
 /**
@@ -415,6 +428,7 @@ export function useSubscriptionQuota(
   autoQuery = false,
   autoQueryIntervalMinutes = 5,
 ) {
+  useExecutionEnvironment();
   const force = useRef(false);
   const queryClient = useQueryClient();
   const queryKey = subscriptionKeys.quota(appId);
@@ -448,7 +462,11 @@ export function useSubscriptionQuota(
     retry: 1,
   });
 
-  const keepLastGood = useQuotaKeepLastGood(query, appId, policy);
+  const keepLastGood = useQuotaKeepLastGood(
+    query,
+    `${appId}:${environmentFor(appId) ?? "legacy"}`,
+    policy,
+  );
   if (appId !== "agy") return keepLastGood;
 
   const refetch: typeof query.refetch = (refetchOptions) => {
@@ -817,8 +835,11 @@ function refreshAccountsOnPlanChange(
  * 重新登录而变，所以不久存，回到窗口时重读。
  */
 export function useClaudeDefaultPlan(enabled: boolean) {
+  useExecutionEnvironment();
   return useQuery({
-    queryKey: ["claude_official", "default_plan"],
+    queryKey: environmentFor("claude")
+      ? ["claude_official", "default_plan", environmentFor("claude")]
+      : ["claude_official", "default_plan"],
     queryFn: () => subscriptionApi.getClaudeDefaultPlan(),
     enabled,
     staleTime: 60 * 1000,

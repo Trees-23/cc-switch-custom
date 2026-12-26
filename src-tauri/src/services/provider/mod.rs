@@ -16,6 +16,7 @@ pub(crate) mod codex_terminal;
 pub(crate) mod copilot_direct;
 mod editor_toml;
 mod endpoints;
+pub(crate) mod environment;
 mod gemini_auth;
 pub(crate) mod gemini_direct;
 mod gemini_editor;
@@ -69,7 +70,7 @@ pub(crate) use live::{
 };
 
 use live::remove_provider_from_live;
-pub(crate) use usage::validate_usage_script;
+pub(crate) use usage::{query_usage_for_provider, validate_usage_script};
 
 /// Codex official providers are safe to select during takeover: Codex keeps
 /// ownership of the active ChatGPT login and the proxy only forwards the

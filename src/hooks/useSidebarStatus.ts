@@ -1,3 +1,7 @@
+import {
+  environmentFor,
+  useExecutionEnvironment,
+} from "@/lib/executionEnvironment";
 import { useMemo } from "react";
 import { useQueries } from "@tanstack/react-query";
 import type { AppId } from "@/lib/api";
@@ -30,6 +34,7 @@ const MANAGED_AUTH_PROVIDERS: ManagedAuthProvider[] = [
  * 侧栏需要的状态：每个应用的模式标签和提醒、今日花费与 Token、授权中心是否有账号要重新登录。
  */
 export function useSidebarStatus() {
+  useExecutionEnvironment();
   const { data: settings } = useSettingsQuery();
   const { data: proxyStatus } = useProxyStatusQuery();
   const visibleAuthTargets = useMemo(() => {
@@ -49,7 +54,9 @@ export function useSidebarStatus() {
   // 和应用页的模式行同一份数据（["providers", app, "mode"]），进出模式时一起刷新
   const modeQueries = useQueries({
     queries: ROUTE_MODE_APP_IDS.map((app) => ({
-      queryKey: ["providers", app, "mode"],
+      queryKey: environmentFor(app)
+        ? ["providers", app, "mode", environmentFor(app)]
+        : ["providers", app, "mode"],
       queryFn: () => proxyApi.getAppMode(app),
       staleTime: 30_000,
     })),

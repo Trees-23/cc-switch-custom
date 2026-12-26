@@ -1,3 +1,7 @@
+import {
+  environmentFor,
+  useExecutionEnvironment,
+} from "@/lib/executionEnvironment";
 import { useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { proxyApi } from "@/lib/api/proxy";
@@ -65,12 +69,18 @@ export function useProxyTakeoverStatus(poll = true) {
  * 进出模式、切换供应商时随供应商列表一起失效。
  */
 export function useAppMode(appType: string, enabled = true) {
+  useExecutionEnvironment();
+  const environment = environmentFor(appType);
   return useQuery({
-    queryKey: ["providers", appType, "mode"] as const,
+    queryKey: environment
+      ? (["providers", appType, "mode", environment] as const)
+      : (["providers", appType, "mode"] as const),
     queryFn: () => proxyApi.getAppMode(appType),
     enabled,
     staleTime: 30_000,
-    placeholderData: (previous: AppModeView | undefined) => previous,
+    placeholderData: environment
+      ? undefined
+      : (previous: AppModeView | undefined) => previous,
   });
 }
 
@@ -78,6 +88,8 @@ export function useAppMode(appType: string, enabled = true) {
  * Stack 模型名单。放在 ["providers", appId] 前缀下：编辑、删除供应商时随列表一起失效。
  */
 export function useProxyStack(appType: string, enabled: boolean) {
+  useExecutionEnvironment();
+  enabled = enabled && !environmentFor(appType);
   const query = useQuery({
     queryKey: ["providers", appType, "stack"] as const,
     queryFn: () => proxyApi.getProxyStack(appType),

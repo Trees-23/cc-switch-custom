@@ -321,6 +321,38 @@ pub(crate) fn predicted_auth_file(
     Ok(file_after(&auth_plan, live.as_ref()))
 }
 
+pub(crate) fn predicted_auth_in_environment(
+    db: &Database,
+    context: &crate::execution_environment::EnvironmentContext,
+    owner: &Owner<'_>,
+    provider: &Provider,
+    providers: &indexmap::IndexMap<String, Provider>,
+) -> Result<Option<Value>, AppError> {
+    let planned = plan_in_environment(db, owner, &Target::Direct(Some(provider)), providers)?;
+    let pre = read_current(
+        &context
+            .directory(crate::execution_environment::EnvironmentTool::Codex)
+            .join("auth.json"),
+    )?;
+    let live = pre.map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null));
+    let stash = load_stash(
+        &context.device_store(),
+        &planned.official_logins,
+        live.as_ref(),
+    )
+    .stash;
+    let auth_plan = codex_login::plan(AuthInput {
+        live: live.as_ref(),
+        live_is_managed: false,
+        third_party_keys: &planned.retired_keys,
+        leaving_official: planned.leaving_official.as_ref(),
+        target: auth_target(&planned.auth, op::SWITCH),
+        stash,
+        now: chrono::Utc::now().timestamp(),
+    });
+    Ok(file_after(&auth_plan, live.as_ref()))
+}
+
 /// 操作之后的 `auth.json`（没有文件为 `None`）。
 fn file_after(auth_plan: &AuthPlan, live: Option<&Value>) -> Option<Value> {
     match &auth_plan.auth {
@@ -470,17 +502,19 @@ struct RowFacts {
 }
 
 fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
+    let rows = db
+        .get_provider_rows(&AppType::Codex)?
+        .into_readable("Codex 写入前收集各行的凭据");
+    Ok(row_facts_for(rows.values()))
+}
+
+fn row_facts_for<'a>(providers: impl Iterator<Item = &'a Provider>) -> RowFacts {
     let mut facts = RowFacts {
         retired: Vec::new(),
         third_party_keys: Vec::new(),
         official_logins: Vec::new(),
     };
-    // 写的是另一行：读不出来的行没有能认出来的内容（和旧版把它读成空配置一样），跳过。
-    for provider in db
-        .get_provider_rows(&AppType::Codex)?
-        .into_readable("Codex 写入前收集各行的凭据")
-        .values()
-    {
+    for provider in providers {
         let auth = provider.settings_config.get("auth");
         if is_official(provider) {
             if managed_account(provider).is_none() {
@@ -553,7 +587,7 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
             });
         }
     }
-    Ok(facts)
+    facts
 }
 
 /// `auth.json` 的去向（拥有所有权的版本，[`run`] 里转成 `codex_login::AuthTarget`）。
@@ -612,7 +646,31 @@ pub(crate) fn plan(
     target: &Target<'_>,
     prepared: &Prepared,
 ) -> Result<Planned, AppError> {
-    let facts = row_facts(db)?;
+    plan_with_facts(db, owner, target, prepared, row_facts(db)?)
+}
+
+pub(crate) fn plan_in_environment(
+    db: &Database,
+    owner: &Owner<'_>,
+    target: &Target<'_>,
+    providers: &indexmap::IndexMap<String, Provider>,
+) -> Result<Planned, AppError> {
+    plan_with_facts(
+        db,
+        owner,
+        target,
+        &Prepared::default(),
+        row_facts_for(providers.values()),
+    )
+}
+
+fn plan_with_facts(
+    db: &Database,
+    owner: &Owner<'_>,
+    target: &Target<'_>,
+    prepared: &Prepared,
+    facts: RowFacts,
+) -> Result<Planned, AppError> {
     let provider = target_provider(target);
     let projection = provider.map(project).transpose()?;
 
@@ -1274,10 +1332,60 @@ pub(crate) fn run_with_edits(
     pending: PendingTarget,
     edits: Option<&super::editor_toml::TomlEdits>,
 ) -> Result<OperationReport, AppError> {
+    run_with_io(db, op, planned, prepared, pending, edits, None)
+}
+
+pub(crate) fn run_in_environment(
+    db: &Database,
+    planned: Planned,
+    pending: PendingTarget,
+    edits: Option<&super::editor_toml::TomlEdits>,
+    context: &crate::execution_environment::EnvironmentContext,
+    write: &crate::execution_environment::EnvironmentWrite<'_>,
+    extra: &[FileChange<'_>],
+) -> Result<OperationReport, AppError> {
+    run_with_io(
+        db,
+        op::SWITCH,
+        planned,
+        &Prepared::default(),
+        pending,
+        edits,
+        Some((context, write, extra)),
+    )
+}
+
+fn run_with_io(
+    db: &Database,
+    op: &str,
+    planned: Planned,
+    prepared: &Prepared,
+    pending: PendingTarget,
+    edits: Option<&super::editor_toml::TomlEdits>,
+    scoped: Option<(
+        &crate::execution_environment::EnvironmentContext,
+        &crate::execution_environment::EnvironmentWrite<'_>,
+        &[FileChange<'_>],
+    )>,
+) -> Result<OperationReport, AppError> {
     // 先补完上一次的操作，再读 auth.json 和登录暂存：补完会改写它们，按补完前读到的内容
     // 写下去会被当成外部修改；`owner` 也是调用方按补完前的指针定的。
-    let write = AppWrite::begin(db, app())?;
-    let store = &write.store;
+    let legacy = if scoped.is_none() {
+        Some(AppWrite::begin(db, app())?)
+    } else {
+        None
+    };
+    let store = scoped
+        .map(|(_, write, _)| write.store())
+        .or_else(|| legacy.as_ref().map(|write| &write.store))
+        .expect("write session");
+    let path_for = |name: &str| {
+        scoped.map(|(context, _, _)| {
+            context
+                .directory(crate::execution_environment::EnvironmentTool::Codex)
+                .join(name)
+        })
+    };
 
     // 切走的托管账号：采纳之后 CLI 又刷新了就停下，免得删掉新 token。
     if let Some((account, outgoing)) = &prepared.outgoing {
@@ -1285,7 +1393,7 @@ pub(crate) fn run_with_edits(
     }
 
     // auth.json 读不了（比如被换成了目录）：不碰它，其余照常写。
-    let auth_path = get_codex_auth_path();
+    let auth_path = path_for("auth.json").unwrap_or_else(get_codex_auth_path);
     let (auth_pre, auth_readable) = match read_current(&auth_path) {
         Ok(pre) => (pre, true),
         Err(err) => {
@@ -1317,7 +1425,10 @@ pub(crate) fn run_with_edits(
         stash,
         now: chrono::Utc::now().timestamp(),
     });
-    let config_text = read_config_text();
+    let config_path = path_for("config.toml").unwrap_or_else(get_codex_config_path);
+    let config_text = read_current(&config_path)?
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default();
     // 目录里的官方行是按拿锁前预测的登录取的：实际的目标登录换了人（Codex 恰好重新登录、
     // settle 补完了上一次操作），就停下，什么都不写。不能换成别的来源：目录已经算进契约。
     // 钥匙串用取完官方行后读到的那次（见 `prepare_official_rows`），不在锁里读。
@@ -1397,7 +1508,11 @@ pub(crate) fn run_with_edits(
         });
     let auth_patch = auth_patch.transpose()?;
 
-    let marker_path = get_codex_managed_oauth_live_auth_marker_path();
+    let marker_path = if scoped.is_some() {
+        store.file("codex-managed-oauth-live-auth.json")
+    } else {
+        get_codex_managed_oauth_live_auth_marker_path()
+    };
     let marker_pre = read_current(&marker_path)?;
     let marker_patch = match (&prepared.target_login, &auth_plan.auth) {
         (Some((account, login)), Some(Some(written))) if written == login => {
@@ -1439,12 +1554,15 @@ pub(crate) fn run_with_edits(
         });
     }
     changes.push(FileChange {
-        file: LiveFile::private(get_codex_config_path()),
+        file: LiveFile::private(&config_path),
         patch: &config_patch,
     });
     if let Some(patch) = &catalog_patch {
         changes.push(FileChange {
-            file: LiveFile::shared(get_codex_model_catalog_path()),
+            file: LiveFile::shared(
+                path_for(crate::live::project::codex::CATALOG_FILENAME)
+                    .unwrap_or_else(get_codex_model_catalog_path),
+            ),
             patch,
         });
     }
@@ -1461,9 +1579,22 @@ pub(crate) fn run_with_edits(
         });
     }
 
-    let report = write.run(op, &changes, pending);
+    let report = if let Some((_, write, extra)) = scoped {
+        changes.extend(extra.iter().map(|change| FileChange {
+            file: change.file.clone(),
+            patch: change.patch,
+        }));
+        write.run(&changes, pending)
+    } else {
+        legacy
+            .as_ref()
+            .expect("legacy session")
+            .run(op, &changes, pending)
+    };
     // 按磁盘上的实际内容记新启动的 Codex 会读到的目录：失败时可能已经发布了一部分。
-    super::codex_client_catalog::observe(store);
+    if scoped.is_none() {
+        super::codex_client_catalog::observe(store);
+    }
     report
 }
 

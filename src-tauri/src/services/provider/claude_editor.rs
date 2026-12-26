@@ -183,7 +183,7 @@ fn live_exclusive_owner(state: &AppState) -> Result<Option<ClaudeProjection>, Ap
     )
 }
 
-fn inactive_fields(row: &Value, display: &Value) -> Vec<InactiveField> {
+pub(super) fn inactive_fields(row: &Value, display: &Value) -> Vec<InactiveField> {
     let mut fields = Vec::new();
     if let Some(root) = row.as_object() {
         for (key, value) in root {
@@ -363,10 +363,32 @@ fn diff_level(
     }
 }
 
-struct EditorPatch<'a> {
+pub(super) struct EditorPatch<'a> {
     changes: &'a [JsonChange],
     on_conflict: ConflictPolicy,
     key_fields: Option<JsonPatch>,
+}
+
+pub(super) fn environment_patch<'a>(
+    plan: &'a EditorPlan,
+    on_conflict: ConflictPolicy,
+    prev: Option<&Provider>,
+    target: Option<&Provider>,
+) -> EditorPatch<'a> {
+    let key_fields = target.map(|target| {
+        let prev = prev.map(|p| ClaudeProjection::of(&p.settings_config));
+        let mut patch = direct_patch(
+            prev.as_ref(),
+            &ClaudeProjection::of(&target.settings_config),
+        );
+        super::claude_official::strip_from_patch(&mut patch);
+        patch
+    });
+    EditorPatch {
+        changes: &plan.changes,
+        on_conflict,
+        key_fields,
+    }
 }
 
 impl LivePatch for EditorPatch<'_> {

@@ -18,6 +18,31 @@ pub struct EnvironmentWrite<'a> {
 }
 
 impl<'a> EnvironmentWrite<'a> {
+    pub(crate) fn inspect(
+        context: &'a EnvironmentContext,
+        tool: EnvironmentTool,
+    ) -> Result<Self, AppError> {
+        context.check_ownership()?;
+        let write = Self {
+            context,
+            tool,
+            store: context.device_store(),
+            guard: lock_app_for_store(&context.device_store(), tool.as_str()),
+        };
+        write.validate_state()?;
+        write.validate_pending()?;
+        if state::pending(&write.store, tool.as_str())?.is_some() {
+            return Err(AppError::Message(
+                "该环境有未完成的配置操作，请重试原操作以完成恢复".into(),
+            ));
+        }
+        Ok(write)
+    }
+
+    pub(crate) fn store(&self) -> &DeviceStore {
+        &self.store
+    }
+
     pub fn begin(context: &'a EnvironmentContext, tool: EnvironmentTool) -> Result<Self, AppError> {
         context.check_ownership()?;
         let write = Self {
@@ -96,6 +121,34 @@ impl<'a> EnvironmentWrite<'a> {
         // An existing file may itself be a symlink/junction even when its
         // parent belongs to this environment.
         let resolved_file = super::canonical_existing_ancestor(path)?;
+        let local_directory = super::canonical_existing_ancestor(
+            self.store.state_path().parent().expect("state directory"),
+        )?;
+        let name = path.file_name().and_then(|name| name.to_str());
+        let library = format!("{}-providers.json", self.tool.as_str());
+        let permitted_local = name == Some(library.as_str())
+            || self.tool == EnvironmentTool::Codex
+                && matches!(
+                    name,
+                    Some("codex-login-stash.json" | "codex-managed-oauth-live-auth.json")
+                );
+        let permitted_temp = name.is_some_and(|name| name.contains(".tmp."))
+            && name.is_some_and(|name| {
+                name.contains(&library)
+                    || self.tool == EnvironmentTool::Codex
+                        && (name.contains("codex-login-stash.json")
+                            || name.contains("codex-managed-oauth-live-auth.json"))
+            });
+        if (permitted_local || permitted_temp)
+            && super::path_key(&resolved_parent) == super::path_key(&local_directory)
+            && resolved_file.parent().map(super::path_key)
+                == Some(super::path_key(&local_directory))
+            && !path
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Ok(());
+        }
         if super::path_key(&directory) != super::path_key(&resolved_parent)
             || resolved_file.parent().map(super::path_key) != Some(super::path_key(&directory))
             || path

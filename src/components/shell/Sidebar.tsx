@@ -48,12 +48,16 @@ import { cn } from "@/lib/utils";
 import type { TourAnchor } from "@/components/OnboardingTour";
 import ccswitchLogo from "@/assets/icons/logo.svg";
 import { APP_DISPLAY_NAME, AppGlyph } from "./AppGlyph";
+import { EnvironmentSelector } from "./EnvironmentSelector";
+import type { EditProviderStore } from "@/components/providers/editProviderStore";
 
 const NO_DRAG = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
 
 type IconComponent = ComponentType<{ className?: string }>;
 
 interface SidebarProps {
+  environmentDisabled?: boolean;
+  environmentEditStore?: EditProviderStore;
   activeApp: AppId;
   view: View;
   visibleApps: VisibleApps;
@@ -97,6 +101,11 @@ export function Sidebar(props: SidebarProps) {
         {t("nav.skipToContent")}
       </a>
       <SidebarTopBar collapsed={collapsed} onToggle={toggle} />
+      <EnvironmentSelector
+        collapsed={collapsed}
+        disabled={props.environmentDisabled}
+        editStore={props.environmentEditStore}
+      />
       {inSettings ? (
         <SettingsDirectory {...props} collapsed={collapsed} />
       ) : (

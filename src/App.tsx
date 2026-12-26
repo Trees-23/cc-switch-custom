@@ -1,4 +1,8 @@
 import {
+  environmentFor,
+  useExecutionEnvironment,
+} from "@/lib/executionEnvironment";
+import {
   lazy,
   Suspense,
   useCallback,
@@ -240,6 +244,7 @@ const getInitialApp = (): AppId => {
 };
 
 function App() {
+  const executionEnvironment = useExecutionEnvironment();
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { hasUpdate } = useUpdate();
@@ -428,11 +433,18 @@ function App() {
     setIsAddOpen(true);
   };
   const currentAppUsesProxy = modeAppId !== null;
-  const isCurrentAppTakeoverActive = modeAppId
-    ? takeoverStatus?.[modeAppId] || false
-    : false;
+  const isCurrentAppTakeoverActive = environmentFor(activeApp)
+    ? false
+    : modeAppId
+      ? takeoverStatus?.[modeAppId] || false
+      : false;
 
-  const { data, isLoading, refetch } = useProvidersQuery(activeApp, {
+  const {
+    data,
+    isLoading,
+    refetch,
+    error: environmentProviderError,
+  } = useProvidersQuery(activeApp, {
     isProxyRunning: currentAppUsesProxy && isProxyRunning,
   });
   const { data: piCurrentState } = usePiCurrentState(activeApp === "pi");
@@ -1974,6 +1986,12 @@ function App() {
     >
       <div className="flex h-screen overflow-hidden bg-app text-fg-1 selection:bg-action/25">
         <Sidebar
+          environmentDisabled={
+            isAddOpen ||
+            Boolean(usageProvider || terminalProvider || confirmAction) ||
+            (activeApp !== "claude" && activeApp !== "codex")
+          }
+          environmentEditStore={editProviderStore}
           activeApp={activeApp}
           view={currentView}
           visibleApps={visibleApps}
@@ -2030,6 +2048,11 @@ function App() {
           >
             <Suspense fallback={<PageLoading />}>{renderContent()}</Suspense>
           </div>
+          {environmentFor(activeApp) && environmentProviderError && (
+            <div role="alert" className="px-6 py-2 text-caption text-fg-2">
+              读取所选环境失败，请重试。
+            </div>
+          )}
           <AutoUpdatePrompt />
         </main>
       </div>
@@ -2037,6 +2060,7 @@ function App() {
       <Suspense fallback={null}>
         {(isAddOpen || hasOpenedAdd) && (
           <AddProviderDialog
+            key={`add:${activeApp}:${executionEnvironment.enabled ? executionEnvironment.selection : "legacy"}`}
             open={isAddOpen}
             onOpenChange={setIsAddOpen}
             appId={activeApp}
@@ -2047,6 +2071,7 @@ function App() {
         )}
 
         <EditProviderHost
+          key={`edit:${activeApp}:${executionEnvironment.enabled ? executionEnvironment.selection : "legacy"}`}
           store={editProviderStore}
           appId={activeApp}
           onSubmit={handleEditProvider}

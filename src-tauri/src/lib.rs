@@ -1653,6 +1653,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_execution_environment_legacy_plan,
+            commands::get_execution_environments,
+            commands::get_environment_providers,
+            commands::get_environment_provider_mode,
+            commands::query_environment_provider_usage,
+            commands::switch_environment_provider,
+            commands::save_environment_provider,
+            commands::delete_environment_provider,
+            commands::get_environment_provider_editor_view,
             commands::get_execution_environment_provider_catalog,
             commands::get_providers,
             commands::get_unreadable_providers,

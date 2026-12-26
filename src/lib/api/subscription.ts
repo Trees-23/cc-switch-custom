@@ -1,3 +1,4 @@
+import { environmentFor } from "@/lib/executionEnvironment";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AgyAccountQuota,
@@ -11,7 +12,9 @@ export const subscriptionApi = {
     tool: string,
     options?: { force?: boolean; maxAgeSecs?: number },
   ): Promise<SubscriptionQuota> =>
-    invoke("get_subscription_quota", { tool, ...options }),
+    environmentFor(tool)
+      ? Promise.reject(new Error("所选环境的官方额度适配尚未完成"))
+      : invoke("get_subscription_quota", { tool, ...options }),
   getCodexOauthQuota: (accountId: string | null): Promise<SubscriptionQuota> =>
     invoke("get_codex_oauth_quota", { accountId }),
   getXaiOauthQuota: (accountId: string | null): Promise<SubscriptionQuota> =>
@@ -21,7 +24,9 @@ export const subscriptionApi = {
     invoke("get_claude_account_quota", { accountId }),
   /** Claude Code 默认登录的套餐（没绑账号的官方卡显示） */
   getClaudeDefaultPlan: (): Promise<ClaudeAccountPlan | null> =>
-    invoke("get_claude_default_plan"),
+    environmentFor("claude")
+      ? Promise.resolve(null)
+      : invoke("get_claude_default_plan"),
   getAgyAccountQuota: (
     accountId: string,
     force = false,

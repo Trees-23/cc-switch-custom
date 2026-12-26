@@ -173,6 +173,76 @@ pub fn view(
     })
 }
 
+pub(super) fn view_in_environment(
+    db: &Database,
+    context: &crate::execution_environment::EnvironmentContext,
+    _write: &crate::execution_environment::EnvironmentWrite<'_>,
+    previous: Option<&Provider>,
+    provider: &Provider,
+    providers: &indexmap::IndexMap<String, Provider>,
+) -> Result<EditorView, AppError> {
+    let path = context
+        .directory(crate::execution_environment::EnvironmentTool::Codex)
+        .join("config.toml");
+    let pre = read_current(&path)?;
+    let mut doc = parse(&path, pre.as_deref())?;
+
+    let owner = previous.map_or(Owner::None, Owner::Provider);
+    let planned = plan_for_view_scoped(db, &owner, provider, Some(providers))?;
+    planned.config().apply_to(&path, &mut doc)?;
+
+    // Key 在 API Key 输入框里（行的 auth），TOML 里不再重复显示。
+    let row_key = provider
+        .settings_config
+        .get("auth")
+        .and_then(crate::codex_config::extract_codex_auth_api_key);
+    let route_id = selected_route(&doc).unwrap_or(ROUTE_ID).to_string();
+    if let Some(route) = doc
+        .get_mut("model_providers")
+        .and_then(Item::as_table_like_mut)
+        .and_then(|providers| providers.get_mut(&route_id))
+        .and_then(Item::as_table_like_mut)
+    {
+        let injected = route
+            .get("experimental_bearer_token")
+            .and_then(Item::as_str)
+            .map(str::to_string);
+        if injected.is_some() && (injected == row_key || injected.as_deref() == Some(PENDING_KEY)) {
+            route.remove("experimental_bearer_token");
+        }
+    }
+
+    let display = doc.to_string();
+    let mut settings = provider
+        .settings_config
+        .as_object()
+        .cloned()
+        .unwrap_or_else(Map::new);
+    settings.insert("config".to_string(), Value::String(display.clone()));
+    // 没绑托管账号的官方卡：auth.json 框和 TOML 一样显示切过去之后盘上的样子。行里存的
+    // 登录是旧版回填的快照，Codex 轮换 token 后就对不上了；切换也不拿它覆盖同一个人的
+    // 登录（见 `codex_login::official`）。用户没改就不存回行，见 [`plan_save`]。
+    if codex_direct::is_official(provider)
+        && super::ProviderService::managed_codex_oauth_account_id(provider).is_none()
+    {
+        let on_disk =
+            codex_direct::predicted_auth_in_environment(db, context, &owner, provider, providers)?;
+        settings.insert(
+            "auth".to_string(),
+            on_disk
+                .filter(Value::is_object)
+                .unwrap_or_else(|| Value::Object(Map::new())),
+        );
+    }
+    settings
+        .entry("auth".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    Ok(EditorView {
+        inactive: inactive_fields(config_text(&provider.settings_config), &doc),
+        settings: Value::Object(settings),
+    })
+}
+
 /// 还没填 Key 的行按「填了 Key」投影时用的占位 Key。只出现在内存里的投影中：显示前、存行
 /// 前都去掉，从不写盘。
 const PENDING_KEY: &str = "cc-switch-editor-pending-key";
@@ -202,7 +272,24 @@ fn plan_for_view(
     owner: &Owner<'_>,
     provider: &Provider,
 ) -> Result<codex_direct::Planned, AppError> {
+    plan_for_view_scoped(db, owner, provider, None)
+}
+
+fn plan_for_view_scoped(
+    db: &Database,
+    owner: &Owner<'_>,
+    provider: &Provider,
+    providers: Option<&indexmap::IndexMap<String, Provider>>,
+) -> Result<codex_direct::Planned, AppError> {
     let plan = |provider: &Provider| {
+        if let Some(providers) = providers {
+            return codex_direct::plan_in_environment(
+                db,
+                owner,
+                &Target::Direct(Some(provider)),
+                providers,
+            );
+        }
         codex_direct::plan(
             db,
             owner,

@@ -1,3 +1,4 @@
+import { environmentFor } from "@/lib/executionEnvironment";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
@@ -144,6 +145,7 @@ export const useAddProviderMutation = (appId: AppId) => {
     },
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
+      if (environmentFor(appId)) return;
 
       if (appId === "opencode") {
         await queryClient.invalidateQueries({
@@ -288,6 +290,16 @@ export const useUpdateProviderMutation = (appId: AppId) => {
     onSuccess: async (result, variables) => {
       const { provider, clientConfigChanged } = result;
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
+      if (environmentFor(appId)) {
+        await queryClient.invalidateQueries({
+          queryKey: usageKeys.script(provider.id, appId),
+        });
+        if (clientConfigChanged)
+          toast.info("请在所选环境中重启客户端后使用新配置", {
+            duration: 4500,
+          });
+        return;
+      }
       await queryClient.invalidateQueries({
         queryKey: usageKeys.script(provider.id, appId),
       });
@@ -385,6 +397,7 @@ export const useDeleteProviderMutation = (appId: AppId) => {
     },
     onSuccess: async (clientConfigChanged) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
+      if (environmentFor(appId)) return;
 
       if (appId === "opencode") {
         await queryClient.invalidateQueries({
@@ -485,6 +498,7 @@ export const useSwitchProviderMutation = (appId: AppId) => {
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
+      if (environmentFor(appId)) return;
       if (appId === "claude") {
         // 切到绑了账号的官方卡时，后端可能把原来的默认登录收成了新账号：授权中心和套餐缓存要重读
         await invalidateClaudeOfficialLoginCaches(queryClient);

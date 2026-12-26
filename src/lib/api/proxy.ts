@@ -1,3 +1,8 @@
+import {
+  environmentFor,
+  environmentTool,
+  refuseUnscopedEnvironmentAction,
+} from "@/lib/executionEnvironment";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   RouteSwitchResult,
@@ -52,6 +57,7 @@ export const proxyApi = {
     stack = false,
     route?: string | null,
   ): Promise<void> {
+    refuseUnscopedEnvironmentAction(appType);
     return invoke("set_proxy_takeover_for_app", {
       appType,
       enabled,
@@ -66,11 +72,18 @@ export const proxyApi = {
     appType: string,
     providerId: string,
   ): Promise<RouteSwitchResult> {
+    refuseUnscopedEnvironmentAction(appType);
     return invoke("set_proxy_route", { appType, providerId });
   },
 
   // 应用页模式行：生效的模式、路由目标（直连时是上次路由的那家）、直连那家
   async getAppMode(appType: string): Promise<AppModeView> {
+    const environment = environmentFor(appType);
+    if (environment)
+      return invoke("get_environment_provider_mode", {
+        environment,
+        tool: environmentTool(appType),
+      });
     return invoke("get_app_mode", { appType });
   },
 
@@ -89,6 +102,7 @@ export const proxyApi = {
 
   // Stack 模型名单：每一家和它发布的模型 id，以及提示
   async getProxyStack(appType: string): Promise<ProxyStack> {
+    refuseUnscopedEnvironmentAction(appType);
     return invoke("get_proxy_stack", { appType });
   },
 
@@ -99,6 +113,7 @@ export const proxyApi = {
     providerId: string,
     enabled: boolean,
   ): Promise<ProxyStackNotice | null> {
+    refuseUnscopedEnvironmentAction(appType);
     return invoke("set_proxy_stack_member", { appType, providerId, enabled });
   },
 
@@ -108,24 +123,28 @@ export const proxyApi = {
     appType: string,
     bindings: StackRoleBindings,
   ): Promise<void> {
+    refuseUnscopedEnvironmentAction(appType);
     return invoke("set_proxy_stack_role_bindings", { appType, bindings });
   },
 
   // Codex 聚合的模型被别的模型目录挡住时，改用 CC Switch 生成的目录（去掉指向别的文件的
   // model_catalog_json）。返回之后还剩的提示
   async adoptCodexStackCatalog(): Promise<ProxyStackNotice | null> {
+    refuseUnscopedEnvironmentAction("codex");
     return invoke("adopt_codex_stack_catalog");
   },
 
   // 重启 Codex 的托管守护进程（codex 命令行连的那个），让它重读模型目录。会中断正在运行的
   // 任务，只在用户确认之后调
   async restartCodexAppServerDaemon(): Promise<CodexDaemonRestartOutcome> {
+    refuseUnscopedEnvironmentAction("codex");
     return invoke("restart_codex_app_server_daemon");
   },
 
   // 关掉看不到进程时出的「Codex 可能还在用旧的」提示：后端记下现在的模型目录和登录，同一份
   // 不再提示
   async acknowledgeCodexStaleClients(): Promise<void> {
+    refuseUnscopedEnvironmentAction("codex");
     return invoke("acknowledge_codex_stale_clients");
   },
 
