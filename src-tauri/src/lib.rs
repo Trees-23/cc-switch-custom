@@ -22,6 +22,7 @@ mod deeplink;
 mod desktop_app;
 mod dsh_config;
 mod error;
+pub mod execution_environment;
 #[cfg(test)]
 mod frontend_parity_tests;
 mod gemini_config;
@@ -1651,6 +1652,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::get_execution_environment_legacy_plan,
+            commands::get_execution_environment_provider_catalog,
             commands::get_providers,
             commands::get_unreadable_providers,
             commands::get_current_provider,

@@ -189,6 +189,7 @@ pub fn ensure_first_write_backup(
 #[derive(Debug)]
 pub struct AppWriteGuard {
     app: String,
+    lock_key: String,
 }
 
 impl AppWriteGuard {
@@ -203,21 +204,35 @@ fn lock_table() -> &'static (Mutex<HashSet<String>>, Condvar) {
 }
 
 pub fn lock_app(app: &str) -> AppWriteGuard {
+    lock_named(app, app.to_string())
+}
+
+/// Explicit store scope without putting an absolute data-directory path in
+/// the persisted application name. Legacy callers retain their original lock.
+pub fn lock_app_for_store(store: &DeviceStore, app: &str) -> AppWriteGuard {
+    let root = store.state_path().to_string_lossy().replace('\\', "/");
+    #[cfg(windows)]
+    let root = root.to_lowercase();
+    lock_named(app, format!("store:{}:{app}", sha256_hex(root.as_bytes())))
+}
+
+fn lock_named(app: &str, lock_key: String) -> AppWriteGuard {
     let (held, released) = lock_table();
     let mut held = held.lock_recover();
-    while held.contains(app) {
+    while held.contains(&lock_key) {
         held = released.wait(held).unwrap_or_else(|e| e.into_inner());
     }
-    held.insert(app.to_string());
+    held.insert(lock_key.clone());
     AppWriteGuard {
         app: app.to_string(),
+        lock_key,
     }
 }
 
 impl Drop for AppWriteGuard {
     fn drop(&mut self) {
         let (held, released) = lock_table();
-        held.lock_recover().remove(&self.app);
+        held.lock_recover().remove(&self.lock_key);
         released.notify_all();
     }
 }

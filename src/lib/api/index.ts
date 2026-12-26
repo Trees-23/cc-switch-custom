@@ -4,6 +4,7 @@ export { providersApi, universalProvidersApi } from "./providers";
 export { settingsApi } from "./settings";
 export { backupsApi } from "./settings";
 export { profilesApi } from "./profiles";
+export { executionEnvironmentsApi } from "./executionEnvironments";
 export { promptsApi } from "./prompts";
 export { skillsApi } from "./skills";
 export { usageApi } from "./usage";
