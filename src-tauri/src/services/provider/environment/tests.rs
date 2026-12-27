@@ -49,6 +49,36 @@ pub(super) fn service<'a>(
 }
 
 #[test]
+fn environment_bridge_stale_snapshot_cannot_publish_or_advance_pointer() {
+    let (_dir, context, db) = fixture();
+    db.save_provider(&AppType::Claude, &claude("a")).unwrap();
+    db.save_provider(&AppType::Claude, &claude("b")).unwrap();
+    let source = service(&db, &context, EnvironmentTool::Claude);
+    source.switch("a").unwrap();
+    let before = source.snapshot().unwrap();
+    let mut changed = claude("b");
+    changed.settings_config["env"]["ANTHROPIC_AUTH_TOKEN"] = json!("synthetic-new");
+    source.save(changed, None, false).unwrap();
+    let live = context
+        .directory(EnvironmentTool::Claude)
+        .join("settings.json");
+    let bytes = fs::read(&live).unwrap();
+    assert!(source
+        .switch_with_expectation("b", &codex_direct::Prepared::default(), Some(&before))
+        .is_err());
+    assert_eq!(fs::read(&live).unwrap(), bytes);
+    assert_eq!(source.snapshot().unwrap().current_provider_id, "a");
+    let refreshed = source.snapshot().unwrap();
+    source.switch("b").unwrap();
+    let after = fs::read(&live).unwrap();
+    assert!(source
+        .switch_with_expectation("a", &codex_direct::Prepared::default(), Some(&refreshed))
+        .is_err());
+    assert_eq!(fs::read(&live).unwrap(), after);
+    assert_eq!(source.snapshot().unwrap().current_provider_id, "b");
+}
+
+#[test]
 fn environment_import_and_terminal_planning_do_not_rewrite_the_client_or_other_library() {
     let (_dir, context, db) = fixture();
     let (_other_dir, other_context, _) = fixture();

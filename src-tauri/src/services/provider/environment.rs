@@ -34,7 +34,7 @@ struct Library {
     providers: IndexMap<String, Provider>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderSnapshot {
     pub providers: IndexMap<String, Provider>,
@@ -165,10 +165,27 @@ impl EnvironmentProviders<'_> {
         id: &str,
         auth: &codex_direct::Prepared,
     ) -> Result<super::SwitchResult, AppError> {
+        self.switch_with_expectation(id, auth, None)
+    }
+
+    pub(crate) fn switch_with_expectation(
+        &self,
+        id: &str,
+        auth: &codex_direct::Prepared,
+        expected: Option<&ProviderSnapshot>,
+    ) -> Result<super::SwitchResult, AppError> {
         self.require_direct()?;
         let write = EnvironmentWrite::begin(self.context, self.tool)?;
         let (library, saved) = self.library()?;
         let current = self.current(&write, &library, saved)?;
+        if let Some(expected) = expected {
+            if current.as_deref().unwrap_or_default() != expected.current_provider_id
+                || serde_json::to_value(library.providers.get(id)).ok()
+                    != serde_json::to_value(expected.providers.get(id)).ok()
+            {
+                return Err(AppError::Message("配置已变化，请刷新后重试".into()));
+            }
+        }
         self.recover_claude_auth(&write, &library, current.as_deref())?;
         let previous = current.as_ref().and_then(|id| library.providers.get(id));
         let provider = library

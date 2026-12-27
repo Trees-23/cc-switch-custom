@@ -72,6 +72,9 @@ import {
 } from "./OpenTerminalDialog";
 import type { CardChip, CardPresentation, CardTone } from "./presentation";
 import { appHas } from "@/config/appSpecs";
+import { providersApi } from "@/lib/api/providers";
+import { environmentFor } from "@/lib/executionEnvironment";
+import { toast } from "@/lib/toast";
 
 const copilotPlan = (data: unknown) => (data as CopilotQuota).plan;
 
@@ -757,6 +760,21 @@ export function ProviderCard({
             </div>
           </div>
           <ProviderCardActions
+            onAddToBrimDeck={
+              environmentFor(appId)
+                ? () => {
+                    void providersApi
+                      .addToBrimDeck(provider.id, appId)
+                      .catch(() =>
+                        toast.error(
+                          t("provider.addToBrimDeckFailed", {
+                            defaultValue: "无法添加到 BrimDeck，请检查联动状态",
+                          }),
+                        ),
+                      );
+                  }
+                : undefined
+            }
             providerName={provider.name}
             presentation={presentation}
             onEdit={() => onEdit(provider)}

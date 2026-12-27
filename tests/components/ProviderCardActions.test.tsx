@@ -22,6 +22,35 @@ async function openMenu(presentation: CardPresentation) {
 }
 
 describe("ProviderCardActions — mode items in the more menu", () => {
+  it("imports only after an explicit menu click without invoking use or edit", async () => {
+    const add = vi.fn();
+    const edit = vi.fn();
+    const use = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <ProviderCardActions
+        providerName="XinDu"
+        presentation={{
+          buttons: [],
+          chips: [],
+          menuItems: [{ key: "use", label: "Use", onSelect: use }],
+        }}
+        onEdit={edit}
+        onDelete={vi.fn()}
+        onAddToBrimDeck={add}
+      />,
+    );
+    expect(add).not.toHaveBeenCalled();
+    await user.click(
+      screen.getByRole("button", { name: "providerCard.action.more" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "添加到 BrimDeck" }),
+    );
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(edit).not.toHaveBeenCalled();
+    expect(use).not.toHaveBeenCalled();
+  });
   it("lists them first", async () => {
     const onSelect = vi.fn();
     const { user, menu } = await openMenu({

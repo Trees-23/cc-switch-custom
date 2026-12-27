@@ -232,6 +232,8 @@
     "noSearchResults": "沒有符合搜尋條件的供應商。",
     "duplicate": "複製",
     "sortUpdateFailed": "排序更新失敗",
+    "addToBrimDeck": "添加到 BrimDeck",
+    "addToBrimDeckFailed": "无法添加到 BrimDeck，请检查联动状态",
     "configureUsage": "設定用量查詢",
     "managedByHermes": "Hermes 託管",
     "managedByHermesHint": "該專案定義於 Hermes 的 providers: dict，請在 Hermes Web UI 中編輯或刪除。",

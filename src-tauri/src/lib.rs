@@ -53,6 +53,7 @@ mod mcode_config;
 mod mcp;
 pub mod mode;
 mod model_capabilities;
+mod relay_bridge;
 #[cfg(test)]
 #[path = "execution_environment/acceptance_seed.rs"]
 mod native_acceptance_fixture;
@@ -1360,6 +1361,7 @@ pub fn run() {
             }
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
             app.manage(app_state);
+            app.manage(relay_bridge::BridgeState::default());
             app.manage(services::desktop_app::DesktopApps::default());
             app.manage(services::kimi_oauth::KimiOAuthManager::default());
             app.manage(commands::QoderAuthState::default());
@@ -1689,11 +1691,15 @@ pub fn run() {
                 }
             }
 
+            if crate::execution_environment::registry::preview_enabled() {
+                relay_bridge::start(app.handle().clone());
+            }
             Ok(())
         })
         .invoke_handler({
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             commands::get_execution_environment_legacy_plan,
+            relay_bridge::add_provider_to_brimdeck,
             commands::get_execution_environments,
             commands::get_environment_providers,
             commands::get_environment_subscription_quota,

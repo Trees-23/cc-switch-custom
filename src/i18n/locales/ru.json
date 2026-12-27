@@ -232,6 +232,8 @@
     "noSearchResults": "По вашему запросу провайдеры не найдены.",
     "duplicate": "Дублировать",
     "sortUpdateFailed": "Не удалось обновить порядок сортировки",
+    "addToBrimDeck": "Add to BrimDeck",
+    "addToBrimDeckFailed": "Unable to add to BrimDeck. Check the integration status.",
     "configureUsage": "Настроить запрос использования",
     "managedByHermes": "Управляется Hermes",
     "managedByHermesHint": "Определено в словаре providers Hermes. Редактируйте или удаляйте через веб-интерфейс Hermes.",

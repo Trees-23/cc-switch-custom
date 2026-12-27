@@ -110,7 +110,7 @@ pub use zcode::*;
 /// 同步命令在 Tauri 2 里跑在主线程上：要等数据库连接锁（或等切换锁，切换时要拿库）的
 /// 命令放到阻塞线程池里跑，否则会话同步占着连接锁时整个窗口和托盘都跟着卡住。
 /// 同 `usage.rs` 的 `run_db_query`，只是闭包拿 `AppState`（服务层大多收它）、错误是 `String`。
-async fn run_db_task<T, E, F>(
+pub(crate) async fn run_db_task<T, E, F>(
     state: &tauri::State<'_, crate::store::AppState>,
     task: F,
 ) -> Result<T, String>

@@ -232,6 +232,8 @@
     "noSearchResults": "Keine Anbieter entsprechen Ihrer Suche.",
     "duplicate": "Duplizieren",
     "sortUpdateFailed": "Sortierung konnte nicht aktualisiert werden",
+    "addToBrimDeck": "Add to BrimDeck",
+    "addToBrimDeckFailed": "Unable to add to BrimDeck. Check the integration status.",
     "configureUsage": "Nutzungsabfrage konfigurieren",
     "managedByHermes": "Von Hermes verwaltet",
     "managedByHermesHint": "In der providers:-Liste von Hermes definiert. Bearbeiten oder entfernen Sie ihn über die Hermes-Weboberfläche.",

@@ -232,6 +232,8 @@
     "noSearchResults": "Aramanızla eşleşen sağlayıcı yok.",
     "duplicate": "Çoğalt",
     "sortUpdateFailed": "Sıralama düzeni güncellenemedi",
+    "addToBrimDeck": "Add to BrimDeck",
+    "addToBrimDeckFailed": "Unable to add to BrimDeck. Check the integration status.",
     "configureUsage": "Kullanım sorgusunu yapılandırma",
     "managedByHermes": "Hermes Yönetilen",
     "managedByHermesHint": "Hermes' sağlayıcılarında tanımlanmıştır: dict. Hermes Web kullanıcı arayüzü aracılığıyla düzenleyin veya kaldırın.",

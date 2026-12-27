@@ -112,6 +112,17 @@ export interface WorkBuddyModelOwner {
 }
 
 export const providersApi = {
+  async addToBrimDeck(id: string, appId: AppId): Promise<boolean> {
+    const environment = environmentFor(appId);
+    if (!environment) throw new Error("请先启用双环境联动");
+    return runEnvironmentMutation(() =>
+      invoke("add_provider_to_brimdeck", {
+        environment,
+        tool: environmentTool(appId),
+        id,
+      }),
+    );
+  },
   async getAll(appId: AppId): Promise<Record<string, Provider>> {
     const environment = environmentFor(appId);
     if (environment)

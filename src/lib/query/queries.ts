@@ -5,8 +5,13 @@ import {
   executionEnvironmentSnapshot,
 } from "@/lib/executionEnvironment";
 import { environmentProviderApi } from "@/lib/api/executionEnvironments";
-import { useRef } from "react";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useRef, useEffect } from "react";
+import {
+  useQuery,
+  useQueryClient,
+  type UseQueryResult,
+} from "@tanstack/react-query";
+import { listen } from "@tauri-apps/api/event";
 import { providersApi } from "@/lib/api/providers";
 import { usageApi } from "@/lib/api/usage";
 import { sessionsApi } from "@/lib/api/sessions";
@@ -110,6 +115,33 @@ export const useProvidersQuery = (
   options?: UseProvidersQueryOptions,
 ): UseQueryResult<ProvidersQueryData> => {
   useExecutionEnvironment();
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    let disposed = false;
+    let off: (() => void) | undefined;
+    void listen<{ environment: string; tool: string }>(
+      "environment-providers-changed",
+      (event) => {
+        if (
+          event.payload.tool === appId &&
+          ["windows", "wsl"].includes(event.payload.environment)
+        ) {
+          void queryClient.invalidateQueries({
+            queryKey: ["providers", appId],
+          });
+        }
+      },
+    )
+      .then((unlisten) => {
+        if (disposed) unlisten();
+        else off = unlisten;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      off?.();
+    };
+  }, [appId, queryClient]);
   const { isProxyRunning = false } = options || {};
 
   // 不设 keepPreviousData：键只随应用变化，占位数据就是上一个应用的列表，

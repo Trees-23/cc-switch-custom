@@ -73,6 +73,7 @@ interface ProviderCardActionsProps {
   onTest?: () => void;
   isTesting?: boolean;
   onConfigureUsage?: () => void;
+  onAddToBrimDeck?: () => void;
   onOpenTerminal?: () => void;
   /** 这张卡打开的终端是否与 CC Switch 的切换隔离（见 terminalIsIsolated），决定提示里带不带「环境隔离」 */
   openTerminalIsolated?: boolean;
@@ -95,6 +96,7 @@ export function ProviderCardActions({
   onTest,
   isTesting,
   onConfigureUsage,
+  onAddToBrimDeck,
   onOpenTerminal,
   openTerminalIsolated,
   openTerminalDisabledReason,
@@ -225,6 +227,11 @@ export function ProviderCardActions({
           {onConfigureUsage && (
             <DropdownMenuItem onSelect={onConfigureUsage}>
               {t("provider.configureUsage")}
+            </DropdownMenuItem>
+          )}
+          {onAddToBrimDeck && (
+            <DropdownMenuItem onSelect={onAddToBrimDeck}>
+              {t("provider.addToBrimDeck", { defaultValue: "添加到 BrimDeck" })}
             </DropdownMenuItem>
           )}
           {(onDuplicate || onTest || onConfigureUsage) && (

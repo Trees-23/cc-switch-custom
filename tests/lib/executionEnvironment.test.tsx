@@ -48,6 +48,23 @@ afterEach(async () => {
 });
 
 describe("execution environment integration", () => {
+  it("BrimDeck import captures the viewed environment without switching a provider", async () => {
+    call.mockResolvedValue(true);
+    await providersApi.addToBrimDeck("source-id", "codex");
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(call).toHaveBeenLastCalledWith("add_provider_to_brimdeck", {
+      environment: "wsl",
+      tool: "codex",
+      id: "source-id",
+    });
+    selectExecutionEnvironment("windows");
+    await providersApi.addToBrimDeck("source-id", "claude");
+    expect(call).toHaveBeenLastCalledWith("add_provider_to_brimdeck", {
+      environment: "windows",
+      tool: "claude",
+      id: "source-id",
+    });
+  });
   it("does not prefetch unsupported tools through legacy paths or legacy cache keys", async () => {
     const options = providersQueryOptions("zcode");
     expect(options.enabled).toBe(false);

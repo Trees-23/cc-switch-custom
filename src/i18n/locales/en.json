@@ -232,6 +232,8 @@
     "noSearchResults": "No providers match your search.",
     "duplicate": "Duplicate",
     "sortUpdateFailed": "Failed to update sort order",
+    "addToBrimDeck": "Add to BrimDeck",
+    "addToBrimDeckFailed": "Unable to add to BrimDeck. Check the integration status.",
     "configureUsage": "Configure usage query",
     "managedByHermes": "Hermes Managed",
     "managedByHermesHint": "Defined in Hermes' providers: dict. Edit or remove it via Hermes Web UI.",

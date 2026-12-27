@@ -3,7 +3,8 @@ param(
     [string]$RustupHome = 'D:\Code\Worker\.brimdeck-tools\rustup',
     [string]$CargoHome = 'D:\Code\Worker\.brimdeck-tools\cargo',
     [string]$WslTestRoot,
-    [string]$TestFilter = 'environment'
+    [string]$TestFilter = 'environment',
+    [switch]$Check
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
@@ -39,7 +40,11 @@ try {
     # of unrelated upstream unit tests dominates compile time, so compile the
     # test application itself at opt-level 0. Product release settings stay in
     # Cargo.toml and Build-WindowsLocal.ps1.
-    & (Join-Path $CargoHome 'bin\cargo.exe') '+1.95.0-x86_64-pc-windows-msvc' test --locked --release --config 'profile.release.package.cc-switch.opt-level=0' --config 'profile.release.package.cc-switch.codegen-units=64' --manifest-path src-tauri/Cargo.toml --lib $TestFilter -- @testArgs
+    if ($Check) {
+        & (Join-Path $CargoHome 'bin\cargo.exe') '+1.95.0-x86_64-pc-windows-msvc' check --locked --release --config 'profile.release.package.cc-switch.opt-level=0' --config 'profile.release.package.cc-switch.codegen-units=64' --manifest-path src-tauri/Cargo.toml --lib --tests
+    } else {
+        & (Join-Path $CargoHome 'bin\cargo.exe') '+1.95.0-x86_64-pc-windows-msvc' test --locked --release --config 'profile.release.package.cc-switch.opt-level=0' --config 'profile.release.package.cc-switch.codegen-units=64' --manifest-path src-tauri/Cargo.toml --lib $TestFilter -- @testArgs
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Execution-environment tests failed.' }
 }
 finally { Pop-Location }

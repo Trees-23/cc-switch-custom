@@ -234,7 +234,7 @@ pub async fn save_environment_provider(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn prepare_environment_auth(
+pub(crate) async fn prepare_environment_auth(
     state: &tauri::State<'_, crate::store::AppState>,
     oauth: &super::CodexOAuthState,
     environment: EnvironmentSelection,
