@@ -431,6 +431,7 @@ export function useSubscriptionQuota(
   useExecutionEnvironment();
   const force = useRef(false);
   const queryClient = useQueryClient();
+  const environment = environmentFor(appId);
   const queryKey = subscriptionKeys.quota(appId);
   const policy = useQuotaPolicy();
   const autoAllowed = policy.autoAllowed;
@@ -447,8 +448,12 @@ export function useSubscriptionQuota(
     queryFn: () => {
       if (force.current) {
         force.current = false;
-        return subscriptionApi.getQuota(appId, { force: true });
+        return environment
+          ? subscriptionApi.getQuota(appId, { force: true }, environment)
+          : subscriptionApi.getQuota(appId, { force: true });
       }
+      if (environment)
+        return subscriptionApi.getQuota(appId, undefined, environment);
       return maxAgeSecs === undefined
         ? subscriptionApi.getQuota(appId)
         : subscriptionApi.getQuota(appId, { maxAgeSecs });

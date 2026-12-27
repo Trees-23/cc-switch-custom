@@ -1,3 +1,4 @@
+import { subscriptionApi } from "@/lib/api/subscription";
 import type { ReactNode } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -153,6 +154,30 @@ describe("execution environment integration", () => {
       providersApi.openTerminal(provider.id, "codex"),
     ).rejects.toThrow("双环境适配");
     expect(call).not.toHaveBeenCalled();
+  });
+
+  it("official quota reads carry the selected target and never call the host quota endpoint", async () => {
+    call.mockResolvedValueOnce({
+      success: false,
+      tiers: [],
+      credentialStatus: "not_found",
+    });
+    await subscriptionApi.getQuota("codex");
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(call).toHaveBeenCalledWith("get_environment_subscription_quota", {
+      environment: "wsl",
+      tool: "codex",
+    });
+  });
+
+  it("quota callers may pin the environment captured by their query key", async () => {
+    selectExecutionEnvironment("windows");
+    call.mockResolvedValueOnce({ success: false, tiers: [] });
+    await subscriptionApi.getQuota("codex", undefined, "wsl");
+    expect(call).toHaveBeenCalledWith("get_environment_subscription_quota", {
+      environment: "wsl",
+      tool: "codex",
+    });
   });
 
   it("normal launches retain original provider commands", async () => {

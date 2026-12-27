@@ -660,6 +660,34 @@ pub async fn query_environment_provider_usage(
         })
     })
     .await?;
+    let official_script = provider
+        .meta
+        .as_ref()
+        .and_then(|m| m.usage_script.as_ref())
+        .is_some_and(|script| {
+            script.enabled
+                && script.template_type.as_deref() == Some(TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION)
+        });
+    if official_script && provider.has_official_category() {
+        let managed = match tool {
+            crate::execution_environment::EnvironmentTool::Claude => {
+                crate::services::provider::claude_official::bound_account(&provider).is_some()
+            }
+            crate::execution_environment::EnvironmentTool::Codex => {
+                ProviderService::managed_codex_oauth_account_id(&provider).is_some()
+            }
+        };
+        if !managed && !provider.uses_proxy_injected_oauth() {
+            let context = run_db_task(&state, move |state| {
+                let bindings = crate::execution_environment::registry::legacy_bindings(&state.db)?;
+                crate::execution_environment::registry::resolve(environment, &bindings)
+            })
+            .await?;
+            return crate::services::subscription::get_environment_quota(&context, tool)
+                .await
+                .map(crate::services::subscription::environment_quota_as_usage);
+        }
+    }
     query_provider_usage_for_row(
         &state,
         &copilot_state,

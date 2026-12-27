@@ -1655,6 +1655,7 @@ pub fn run() {
             commands::get_execution_environment_legacy_plan,
             commands::get_execution_environments,
             commands::get_environment_providers,
+            commands::get_environment_subscription_quota,
             commands::get_environment_provider_mode,
             commands::query_environment_provider_usage,
             commands::switch_environment_provider,

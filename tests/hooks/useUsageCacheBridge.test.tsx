@@ -9,6 +9,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useUsageCacheBridge } from "@/hooks/useUsageCacheBridge";
 import type { AgyAccountQuota, SubscriptionQuota } from "@/types/subscription";
 import { emitTauriEvent } from "../msw/tauriMocks";
+import { environmentFor } from "@/lib/executionEnvironment";
+
+vi.mock("@/lib/executionEnvironment", () => ({
+  environmentFor: vi.fn(() => undefined),
+}));
 
 function makeQuota(overrides: Partial<AgyAccountQuota> = {}): AgyAccountQuota {
   return {
@@ -26,7 +31,44 @@ function makeQuota(overrides: Partial<AgyAccountQuota> = {}): AgyAccountQuota {
 
 describe("useUsageCacheBridge", () => {
   afterEach(() => {
+    vi.mocked(environmentFor).mockReturnValue(undefined);
     cleanup();
+  });
+
+  it("does not put unscoped legacy events into the currently viewed environment cache", async () => {
+    vi.mocked(environmentFor).mockImplementation((app) =>
+      app === "codex" ? "wsl" : undefined,
+    );
+    const client = new QueryClient();
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const bridge = renderHook(() => useUsageCacheBridge(), { wrapper });
+    await act(async () => {});
+    const key = ["subscription", "quota", "codex", "environment", "wsl"];
+    const currentQuota = makeQuota({ tool: "codex", queriedAt: 500 });
+    client.setQueryData(key, currentQuota);
+    act(() =>
+      emitTauriEvent("usage-cache-updated", {
+        kind: "subscription",
+        appType: "codex",
+        data: makeQuota({ tool: "codex", queriedAt: 999 }),
+      }),
+    );
+    act(() =>
+      emitTauriEvent("usage-cache-updated", {
+        kind: "script",
+        appType: "codex",
+        providerId: "source",
+        data: { success: true, data: [] },
+      }),
+    );
+    expect(client.getQueryData(key)).toEqual(currentQuota);
+    expect(
+      client.getQueryData(["usage", "source", "codex", "environment", "wsl"]),
+    ).toBeUndefined();
+    bridge.unmount();
+    client.clear();
   });
 
   it("hydrates agy_oauth account quota cache with queriedAt as updatedAt only when payload succeeds", async () => {

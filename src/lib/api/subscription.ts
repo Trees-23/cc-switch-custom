@@ -1,4 +1,4 @@
-import { environmentFor } from "@/lib/executionEnvironment";
+import { environmentFor, environmentTool } from "@/lib/executionEnvironment";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AgyAccountQuota,
@@ -11,9 +11,13 @@ export const subscriptionApi = {
   getQuota: (
     tool: string,
     options?: { force?: boolean; maxAgeSecs?: number },
+    target: "windows" | "wsl" | null | undefined = environmentFor(tool),
   ): Promise<SubscriptionQuota> =>
-    environmentFor(tool)
-      ? Promise.reject(new Error("所选环境的官方额度适配尚未完成"))
+    target
+      ? invoke("get_environment_subscription_quota", {
+          environment: target,
+          tool: environmentTool(tool),
+        })
       : invoke("get_subscription_quota", { tool, ...options }),
   getCodexOauthQuota: (accountId: string | null): Promise<SubscriptionQuota> =>
     invoke("get_codex_oauth_quota", { accountId }),

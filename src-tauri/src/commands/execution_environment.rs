@@ -2,6 +2,20 @@ use crate::execution_environment::registry::{self, EnvironmentSelection};
 use crate::execution_environment::{plan_legacy_binding, EnvironmentTool, LegacyBinding};
 
 #[tauri::command]
+pub async fn get_environment_subscription_quota(
+    state: tauri::State<'_, crate::store::AppState>,
+    environment: EnvironmentSelection,
+    tool: EnvironmentTool,
+) -> Result<crate::services::subscription::SubscriptionQuota, String> {
+    let context = super::run_db_task(&state, move |state| {
+        let bindings = registry::legacy_bindings(&state.db)?;
+        registry::resolve(environment, &bindings)
+    })
+    .await?;
+    crate::services::subscription::get_environment_quota(&context, tool).await
+}
+
+#[tauri::command]
 pub async fn get_environment_provider_mode(
     state: tauri::State<'_, crate::store::AppState>,
     environment: EnvironmentSelection,

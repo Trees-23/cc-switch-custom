@@ -112,7 +112,7 @@ impl<'a> EnvironmentWrite<'a> {
         operation::recover(&self.store, &self.guard, &|target| self.commit(target))
     }
 
-    fn validate_file(&self, path: &std::path::Path) -> Result<(), AppError> {
+    pub(crate) fn validate_file(&self, path: &std::path::Path) -> Result<(), AppError> {
         let parent = path
             .parent()
             .ok_or_else(|| AppError::Message("环境文件路径无效".into()))?;

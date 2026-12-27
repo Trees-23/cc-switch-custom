@@ -144,6 +144,9 @@ impl SubscriptionQuota {
     }
 }
 
+mod environment;
+pub(crate) use environment::{as_usage as environment_quota_as_usage, get_environment_quota};
+
 // ── Claude 凭据读取 ──────────────────────────────────────
 
 /// Claude OAuth 凭据文件中的嵌套结构

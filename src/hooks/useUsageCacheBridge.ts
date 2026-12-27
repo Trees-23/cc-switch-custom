@@ -1,3 +1,4 @@
+import { environmentFor } from "@/lib/executionEnvironment";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { AppId } from "@/lib/api/types";
 import type { UsageResult } from "@/types";
@@ -57,6 +58,14 @@ export function useUsageCacheBridge() {
   const queryClient = useQueryClient();
 
   useTauriEvent<UsageCacheUpdatedPayload>("usage-cache-updated", (payload) => {
+    // Legacy events carry no environment identity. They cannot populate a
+    // scoped cache merely because that environment is currently being viewed.
+    if (
+      (payload.kind === "script" || payload.kind === "subscription") &&
+      environmentFor(payload.appType)
+    )
+      return;
+
     if (payload.kind === "script") {
       queryClient.setQueryData<UsageResult>(
         usageKeys.script(payload.providerId, payload.appType),
