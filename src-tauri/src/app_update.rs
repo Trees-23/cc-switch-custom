@@ -75,7 +75,7 @@ fn platform_supports_self_install() -> bool {
 }
 
 pub fn auto_install_supported() -> bool {
-    !is_portable() && platform_supports_self_install()
+    !crate::relay_delivery::active() && !is_portable() && platform_supports_self_install()
 }
 
 fn enabled() -> bool {
@@ -171,6 +171,7 @@ pub fn install_update(update: &Update, bytes: &[u8]) -> Result<(), String> {
 }
 
 pub fn build_updater(app: &AppHandle) -> Result<Updater, String> {
+    if crate::relay_delivery::active() {return Err("个人二开版使用手动更新，请从个人仓库获取安装包".into());}
     let builder = app.updater_builder();
     // Windows 上 updater 以 `msiexec /passive /promptrestart` 安装 MSI。passive 没有模态框、
     // 未指定重启选项时，安装目录里有文件被占用，Windows Installer 会不经确认直接重启系统

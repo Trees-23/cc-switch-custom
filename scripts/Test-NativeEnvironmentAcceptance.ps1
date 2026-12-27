@@ -90,7 +90,9 @@ switch ($Action) {
         $manifest.debuggingPort = $listener.LocalEndpoint.Port
         $listener.Stop()
         $env:CC_SWITCH_TEST_HOME = $Root
-        $env:CC_SWITCH_ENVIRONMENTS_PREVIEW = '1'
+        if (Test-Path -LiteralPath (Join-Path (Split-Path $manifest.appExe -Parent) 'relay-profile.json')) {
+            Remove-Item Env:CC_SWITCH_ENVIRONMENTS_PREVIEW -ErrorAction SilentlyContinue
+        } else { $env:CC_SWITCH_ENVIRONMENTS_PREVIEW = '1' }
         $env:CC_SWITCH_NATIVE_ACCEPTANCE = '1'
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=' + $manifest.debuggingPort
         $process = Start-Process -FilePath $manifest.appExe -WorkingDirectory $Root -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $Root 'stdout.log') -RedirectStandardError (Join-Path $Root 'stderr.log')

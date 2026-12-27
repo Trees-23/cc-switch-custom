@@ -54,6 +54,7 @@ mod mcp;
 pub mod mode;
 mod model_capabilities;
 mod relay_bridge;
+mod relay_delivery;
 #[cfg(test)]
 #[path = "execution_environment/acceptance_seed.rs"]
 mod native_acceptance_fixture;
@@ -490,6 +491,7 @@ fn handle_second_instance(app: &tauri::AppHandle, args: Vec<String>) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut native_context = tauri::generate_context!();
+    crate::relay_delivery::configure(&mut native_context).expect("二开启动配置检查失败");
     crate::execution_environment::acceptance::configure(&mut native_context)
         .expect("原生验收实例隔离检查失败");
     // WebKit caches its process-wide renderer settings before creating the first view.
@@ -680,7 +682,7 @@ pub fn run() {
 
             // 注册 Updater 插件（桌面端）；放在 logger 之后，确保失败可诊断。
             #[cfg(desktop)]
-            {
+            if !crate::relay_delivery::active() {
                 if let Err(e) = app
                     .handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())
@@ -1699,6 +1701,7 @@ pub fn run() {
         .invoke_handler({
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             commands::get_execution_environment_legacy_plan,
+            relay_delivery::get_relay_delivery_status,
             relay_bridge::add_provider_to_brimdeck,
             commands::get_execution_environments,
             commands::get_environment_providers,

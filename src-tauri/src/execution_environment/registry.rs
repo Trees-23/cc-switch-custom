@@ -26,8 +26,8 @@ pub struct EnvironmentAvailability {
 
 pub fn preview_enabled() -> bool {
     cfg!(windows)
-        && std::env::var_os("CC_SWITCH_ENVIRONMENTS_PREVIEW").as_deref()
-            == Some(std::ffi::OsStr::new("1"))
+        && (crate::relay_delivery::active() || std::env::var_os("CC_SWITCH_ENVIRONMENTS_PREVIEW").as_deref()
+            == Some(std::ffi::OsStr::new("1")))
 }
 
 /// Global entry points must not infer an execution target from legacy settings.

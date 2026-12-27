@@ -2,6 +2,12 @@
 
 仅在 `CC_SWITCH_ENVIRONMENTS_PREVIEW=1` 时启用。官方 upstream 禁止推送；本分支仅发布到个人 origin。此功能仍限于 Claude/Codex 直连，未扩大原环境预览的其他写入边界。
 
+第八阶段增加正式二开启动配置：EXE 同目录的 `relay-profile.json` 显式指定 application/profileId/dataDirectory/updateMode=manual，数据根必须带对应 `.relay-data-owned` 标记；配置损坏或标记缺失时拒绝启动，不回退真实原版目录。有效配置自动启用双环境，不再需要预览环境变量。二开副本使用独立 Tauri 标识和 WebView 目录，系统用户 home 保持原值，Windows/WSL 工具路径不会被重定向到假用户目录。
+
+二开配置生效时不注册官方 updater 插件，后端更新器也拒绝安装；前端检查不会访问官方更新。官方深链 scheme 改为个人副本的 scheme，避免覆盖原版。无二开配置的普通启动仍保留旧行为。`get_relay_delivery_status` 只输出启动策略与个人仓库地址，不含凭据。
+
+第八阶段验证：72 项环境测试含实际 WSL、25 项相关前端测试通过；最终 Release 在带独立启动配置的真实原窗口运行，30 项 Rust/C# 桥接检查通过。自定义数据目录与不设置预览变量的启动已检查。完整迁移/安装包及待验收启用事项见相邻 BrimDeck `docs/zh-CN/relay-stage8-delivery.md`。
+
 桥接在原进程内复用环境化供应商服务、认证准备和事务；没有第二个直接改库的实现。Windows 命名管道 DACL 仅授予 TokenUser SID，拒绝远程。discovery 在应用数据目录 `brimdeck-bridge.json`，包含版本、随机管道名和 PID。
 
 JSON 行协议 version=1，UUID requestId；操作 catalog/quota/switch/ackImport。引用包含 environment/environmentId/tool/providerId，使用还需 expectedRevision。目录返回显示元数据、当前指针、随机 revision 和已验证工具目录供原日志只读统计；不导出 Key、完整配置或 OAuth 登录。

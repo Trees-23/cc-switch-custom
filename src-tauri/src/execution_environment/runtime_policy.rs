@@ -7,6 +7,7 @@ pub(crate) fn command_allowed(command: &str, scoped: bool) -> bool {
     matches!(
         command,
         "get_execution_environment_legacy_plan"
+            | "get_relay_delivery_status"
             | "add_provider_to_brimdeck"
             | "get_execution_environments"
             | "get_environment_providers"
