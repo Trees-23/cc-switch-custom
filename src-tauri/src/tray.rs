@@ -3941,6 +3941,14 @@ pub fn handle_profile_tray_event(app: &tauri::AppHandle, event_id: &str) -> bool
         return false;
     };
 
+    if let Err(error) =
+        crate::execution_environment::registry::require_legacy_runtime("托盘项目切换")
+    {
+        log::warn!("{error}");
+        show_main_window(app);
+        return true;
+    }
+
     if let Some(scope_str) = suffix.strip_prefix("none_") {
         let Ok(scope) = crate::services::profile::ProfileScope::parse(scope_str) else {
             log::error!("未知的项目分组托盘事件: {event_id}");
@@ -4094,6 +4102,7 @@ fn handle_provider_click(
     app_type: &AppType,
     provider_id: &str,
 ) -> Result<ClickOutcome, AppError> {
+    crate::execution_environment::registry::require_legacy_runtime("托盘供应商切换")?;
     let Some(app_state) = app.try_state::<AppState>() else {
         return Ok(ClickOutcome::Unchanged);
     };
@@ -4302,6 +4311,9 @@ pub fn schedule_tray_refresh(app: &tauri::AppHandle) {
 /// 未保存开关时与卡片一致默认启用。Antigravity 绑号的官方卡按 `AGY_TRAY_QUOTA_REUSE`
 /// 问 agy（只有 agy 现在登着的号会真的查，别的号读最后一次查到的）。
 pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
+    if crate::execution_environment::registry::preview_enabled() {
+        return;
+    }
     use crate::commands::CopilotAuthState;
     use futures::future::join_all;
 
@@ -4492,6 +4504,9 @@ static PANEL_SCRIPT_QUERIES: LazyLock<Mutex<HashMap<(AppType, String), std::time
 /// 后台补查一次——和主界面供应商卡片是同一个查询，结果写进 `UsageCache` 后面板跟着刷新。
 /// 自动查询间隔为 0（关掉了）的不查；在用的那家由 `refresh_all_usage_in_tray` 负责。
 pub(crate) async fn refresh_panel_provider_usage(app: &tauri::AppHandle) {
+    if crate::execution_environment::registry::preview_enabled() {
+        return;
+    }
     use crate::commands::CopilotAuthState;
     use futures::future::join_all;
 

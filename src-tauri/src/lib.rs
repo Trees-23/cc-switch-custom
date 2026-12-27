@@ -827,9 +827,11 @@ pub fn run() {
 
             // 补完上次崩溃时写到一半的客户端文件（写前意图在 ~/.cc-switch/live-state.json），
             // 要在任何写客户端文件的启动步骤之前。
-            crate::mode::operation::recover_on_startup(&app_state.db);
-            // 上次退出或崩溃前没来得及删的 Claude 空值墓碑（切换时给开着的会话写的）接着删
-            crate::services::provider::claude_direct::resume_tombstone_sweep();
+            if !crate::execution_environment::registry::preview_enabled() {
+                crate::mode::operation::recover_on_startup(&app_state.db);
+                // 上次退出或崩溃前没来得及删的 Claude 空值墓碑（切换时给开着的会话写的）接着删
+                crate::services::provider::claude_direct::resume_tombstone_sweep();
+            }
 
             // ============================================================
             // 按表独立判断的导入逻辑（各类数据独立检查，互不影响）
@@ -899,44 +901,46 @@ pub fn run() {
             let fresh_install_at_startup =
                 app_state.db.is_providers_empty().unwrap_or(false);
 
-            for app_type in
+            if !crate::execution_environment::registry::preview_enabled() {
+                for app_type in
                 crate::app_config::AppType::all()
                     .filter(crate::services::provider::imports_default_config)
-            {
-                if !crate::services::provider::should_import_default_config_on_startup(
-                    &app_state,
-                    &app_type,
-                )
-                .unwrap_or(false)
                 {
-                    log::debug!(
-                        "○ {} already has providers; live import skipped",
-                        app_type.as_str()
-                    );
-                    continue;
+                    if !crate::services::provider::should_import_default_config_on_startup(
+                        &app_state,
+                        &app_type,
+                    )
+                    .unwrap_or(false)
+                    {
+                        log::debug!(
+                            "○ {} already has providers; live import skipped",
+                            app_type.as_str()
+                        );
+                        continue;
+                    }
+
+                    match crate::services::provider::import_default_config(
+                        &app_state,
+                        app_type.clone(),
+                    ) {
+                        Ok(true) => log::info!(
+                            "✓ Imported live config for {} as default provider",
+                            app_type.as_str()
+                        ),
+                        Ok(false) => log::debug!(
+                            "○ {} already has providers; live import skipped",
+                            app_type.as_str()
+                        ),
+                        Err(e) => log::debug!(
+                            "○ No live config to import for {}: {e}",
+                            app_type.as_str()
+                        ),
+                    }
                 }
 
-                match crate::services::provider::import_default_config(
-                    &app_state,
-                    app_type.clone(),
-                ) {
-                    Ok(true) => log::info!(
-                        "✓ Imported live config for {} as default provider",
-                        app_type.as_str()
-                    ),
-                    Ok(false) => log::debug!(
-                        "○ {} already has providers; live import skipped",
-                        app_type.as_str()
-                    ),
-                    Err(e) => log::debug!(
-                        "○ No live config to import for {}: {e}",
-                        app_type.as_str()
-                    ),
+                if let Err(error) = crate::services::provider::initialize_dsh_profiles(&app_state) {
+                    log::warn!("Initializing DeepSeek Harness profiles failed: {error}");
                 }
-            }
-
-            if let Err(error) = crate::services::provider::initialize_dsh_profiles(&app_state) {
-                log::warn!("Initializing DeepSeek Harness profiles failed: {error}");
             }
 
             match app_state.db.init_default_official_providers() {
@@ -947,7 +951,7 @@ pub fn run() {
                 Err(e) => log::warn!("✗ Failed to seed official providers: {e}"),
             }
 
-            {
+            if !crate::execution_environment::registry::preview_enabled() {
                 let db_for_codex_history_migration = app_state.db.clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     match crate::codex_history_migration::maybe_migrate_codex_third_party_history_provider_bucket(
@@ -1411,13 +1415,15 @@ pub fn run() {
                 let data_dir = crate::config::get_app_config_dir();
                 let manager = ClaudeAccountManager::new(data_dir.clone());
                 app.manage(commands::ClaudeAccountState(Arc::new(manager)));
-                let db = app.state::<AppState>().db.clone();
-                std::thread::spawn(move || {
+                if !crate::execution_environment::registry::preview_enabled() {
+                    let db = app.state::<AppState>().db.clone();
+                    std::thread::spawn(move || {
                     // 上次切换登录时崩溃、断电：先补完（配置操作在前面已补完，指针已落定）
                     crate::services::provider::claude_official::recover_login_switch(&db);
                     // 默认目录的设置、MCP 可能在 CC Switch 没运行时改过
                     crate::services::claude_account::sync_all_shared(&data_dir)
-                });
+                    });
+                }
             }
 
             // 初始化全局出站代理 HTTP 客户端
@@ -1470,11 +1476,15 @@ pub fn run() {
                     log::warn!("清理 Gemini 通用配置泄漏凭据失败: {e}");
                 }
 
-                initialize_common_config_snippets(&state);
+                if !crate::execution_environment::registry::preview_enabled() {
+                    initialize_common_config_snippets(&state);
+                }
 
                 // 定下各应用的直连 / 代理模式（处理旧版遗留的接管状态），再把代理模式的
                 // 应用接上。要排在通用配置片段的自动提取之后：它读的是直连的 live。
-                crate::mode::controller::startup(&state).await;
+                if !crate::execution_environment::registry::preview_enabled() {
+                    crate::mode::controller::startup(&state).await;
+                }
                 // #8268 测试版给 agy 装过包装脚本、改过 shell 启动文件，撤掉带标记的部分。
                 if let Err(e) =
                     crate::services::provider::agy_direct::migrate_legacy_launcher(&state.db)
@@ -1500,17 +1510,19 @@ pub fn run() {
                     });
                 }
                 // Codex 官方做路由、发布了 Stack 模型时，官方模型列表过期就在后台刷新。
-                crate::services::provider::codex_official_models::start_background_checks(
-                    state.inner().clone(),
-                );
+                if !crate::execution_environment::registry::preview_enabled() {
+                    crate::services::provider::codex_official_models::start_background_checks(
+                        state.inner().clone(),
+                    );
                 // 为本机已保存的官方账号补齐卡片，保留其他设备同步来的卡片配置。
-                let sync_handle = app_handle.clone();
-                tauri::async_runtime::spawn(async move {
+                    let sync_handle = app_handle.clone();
+                    tauri::async_runtime::spawn(async move {
                     crate::commands::official_cards_sync::sync_all_official_account_cards_on_startup(
                         &sync_handle,
                     )
                     .await;
-                });
+                    });
+                }
 
                 // Backup and log maintenance can hold the database lock for a
                 // long time. Keep disk work off both the UI and async workers.
@@ -2198,6 +2210,17 @@ pub fn run() {
 /// 把接上代理的客户端都指回直连（模式和代理路由保留，下次启动再接上），再停止代理。
 /// 客户端不能一直指着代理：开机自启默认关闭，CC Switch 一关客户端就连不上了。
 pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
+    // Scoped transactions do not use the legacy proxy/tombstone engine. Its
+    // exit recovery would otherwise write the legacy target without an ID.
+    if crate::execution_environment::registry::preview_enabled() {
+        if let Some(state) = app_handle.try_state::<store::AppState>() {
+            if let Err(error) = state.db.run_blocking(|db| db.checkpoint_wal()).await {
+                log::warn!("退出时 WAL checkpoint 失败: {error}");
+            }
+        }
+        return;
+    }
+
     // 「添加账号」登到一半就退出：写回被临时清空的 agy 登录
     if let Some(agy) = app_handle.try_state::<commands::AgyAccountState>() {
         agy.0.abandon_pending_logins().await;

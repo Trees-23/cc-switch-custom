@@ -1061,6 +1061,14 @@ pub(crate) fn initialize_dsh_profiles(state: &AppState) -> Result<(), AppError> 
 ///
 /// For additive mode apps (OpenCode), all providers are synced instead of just the current one.
 pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
+    // This entry includes MCP and Skills, and has no explicit environment.
+    // Refuse before any writes; scoped callers use EnvironmentProviders.
+    if crate::execution_environment::registry::preview_enabled() {
+        return Err(AppError::Message(
+            "双环境预览中暂不支持全局 live 配置同步".into(),
+        ));
+    }
+
     let mut failures = Vec::new();
     if let Err(error) = initialize_dsh_profiles(state) {
         failures.push(format!("provider/dsh: {error}"));

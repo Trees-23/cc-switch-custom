@@ -30,6 +30,16 @@ pub fn preview_enabled() -> bool {
             == Some(std::ffi::OsStr::new("1"))
 }
 
+/// Global entry points must not infer an execution target from legacy settings.
+pub(crate) fn require_legacy_runtime(operation: &str) -> Result<(), AppError> {
+    if preview_enabled() {
+        return Err(AppError::Message(format!(
+            "双环境预览中暂不支持{operation}，请使用明确指定环境的入口"
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) fn legacy_bindings(
     db: &crate::database::Database,
 ) -> Result<Vec<LegacyBinding>, AppError> {

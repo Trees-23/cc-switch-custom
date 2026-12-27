@@ -52,6 +52,8 @@ pub async fn import_config_from_file(
     #[allow(non_snake_case)] filePath: String,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
+    crate::execution_environment::registry::require_legacy_runtime("全局配置导入")
+        .map_err(|error| error.to_string())?;
     let app_state_for_sync = state.inner().clone();
     let db = app_state_for_sync.db.clone();
     run_with_database_restore_lock(move || {
@@ -78,6 +80,10 @@ pub async fn import_config_from_file(
 
 #[tauri::command]
 pub async fn sync_current_providers_live(state: State<'_, AppState>) -> Result<Value, String> {
+    if crate::execution_environment::registry::preview_enabled() {
+        return Err("双环境预览中暂不支持全局 live 配置同步".into());
+    }
+
     let db = state.db.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let app_state = AppState::new(db);
@@ -170,6 +176,8 @@ pub async fn restore_db_backup(
     state: State<'_, AppState>,
     filename: String,
 ) -> Result<Value, String> {
+    crate::execution_environment::registry::require_legacy_runtime("全局备份恢复")
+        .map_err(|error| error.to_string())?;
     let app_state_for_sync = state.inner().clone();
     let db = app_state_for_sync.db.clone();
     run_with_database_restore_lock(move || {

@@ -140,6 +140,8 @@ pub(crate) async fn sync_upload<B: SyncBackend>(
 }
 
 pub(crate) async fn sync_download<B: SyncBackend>(state: &AppState) -> Result<Value, String> {
+    crate::execution_environment::registry::require_legacy_runtime("云端配置恢复")
+        .map_err(|error| error.to_string())?;
     let db = state.db.clone();
     let app_state_for_sync = state.clone();
     let mut settings = require_enabled_settings::<B>()?;
@@ -205,6 +207,12 @@ pub(crate) async fn sync_fetch_remote_info<B: SyncBackend>() -> Result<Value, St
 }
 
 pub(crate) fn run_post_import_sync(app_state: &AppState) -> Result<(), AppError> {
+    if crate::execution_environment::registry::preview_enabled() {
+        return Err(AppError::Message(
+            "双环境预览中暂不支持导入后的全局 live 配置同步".into(),
+        ));
+    }
+
     let mut failures = Vec::new();
 
     if let Err(error) = ProviderService::sync_current_to_live(app_state) {
@@ -297,6 +305,53 @@ mod tests {
     use serial_test::serial;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[serial]
+    async fn environment_preview_global_sync_refuses_before_any_disk_write() {
+        const CHILD: &str = "CC_SWITCH_TEST_RUNTIME_GUARD_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            // Never change process-global environment while other unit tests
+            // can be resolving paths or preview availability concurrently.
+            let home = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "commands::sync_support::tests::environment_preview_global_sync_refuses_before_any_disk_write",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .env("CC_SWITCH_TEST_HOME", home.path())
+                .env("CC_SWITCH_ENVIRONMENTS_PREVIEW", "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
+            return;
+        }
+        assert!(crate::execution_environment::registry::preview_enabled());
+        let state =
+            crate::store::AppState::new(crate::database::Database::memory().unwrap().into());
+
+        let post_import = super::run_post_import_sync(&state).unwrap_err();
+        assert!(post_import.to_string().contains("双环境预览"));
+        let service = crate::services::ProviderService::sync_current_to_live(&state).unwrap_err();
+        assert!(service.to_string().contains("双环境预览"));
+        for result in [
+            super::sync_download::<WebDavBackend>(&state).await,
+            super::sync_download::<S3Backend>(&state).await,
+        ] {
+            // No backend settings, network access, snapshot or credential
+            // lookup is necessary to reject this unscoped operation.
+            assert!(result.unwrap_err().contains("双环境预览"));
+        }
+    }
 
     fn webdav_sample(enabled: bool) -> WebDavSyncSettings {
         WebDavSyncSettings {
