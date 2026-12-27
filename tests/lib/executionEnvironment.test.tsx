@@ -146,6 +146,47 @@ describe("execution environment integration", () => {
     });
   });
 
+  it("sort and script test use the selected supplier library", async () => {
+    call.mockResolvedValue(true);
+    await providersApi.updateSortOrder(
+      [{ id: provider.id, sortIndex: 2 }],
+      "codex",
+    );
+    expect(call).toHaveBeenLastCalledWith(
+      "update_environment_providers_sort_order",
+      {
+        environment: "wsl",
+        tool: "codex",
+        updates: [{ id: provider.id, sortIndex: 2 }],
+      },
+    );
+    await usageApi.testScript(provider.id, "codex", "synthetic script");
+    expect(call).toHaveBeenLastCalledWith(
+      "test_environment_usage_script",
+      expect.objectContaining({
+        environment: "wsl",
+        tool: "codex",
+        id: provider.id,
+        scriptCode: "synthetic script",
+      }),
+    );
+    expect(call.mock.calls.some(([name]) => name === "testUsageScript")).toBe(
+      false,
+    );
+  });
+
+  it("Claude plan calls pin the query environment and keep legacy signature", async () => {
+    selectExecutionEnvironment("windows");
+    call.mockResolvedValue(null);
+    await subscriptionApi.getClaudeDefaultPlan("wsl");
+    expect(call).toHaveBeenLastCalledWith(
+      "get_environment_claude_default_plan",
+      { environment: "wsl" },
+    );
+    await subscriptionApi.getClaudeDefaultPlan(null);
+    expect(call).toHaveBeenLastCalledWith("get_claude_default_plan");
+  });
+
   it("unadapted route/terminal actions cannot reach the legacy mutation endpoints", async () => {
     await expect(
       proxyApi.setProxyTakeoverForApp("codex", true),

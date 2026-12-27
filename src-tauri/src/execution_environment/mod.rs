@@ -214,7 +214,7 @@ impl EnvironmentContext {
     }
 }
 
-fn canonical_existing_ancestor(path: &Path) -> Result<PathBuf, AppError> {
+pub(crate) fn canonical_existing_ancestor(path: &Path) -> Result<PathBuf, AppError> {
     let mut ancestor = path;
     let mut tail = Vec::new();
     loop {
@@ -240,7 +240,7 @@ fn canonical_existing_ancestor(path: &Path) -> Result<PathBuf, AppError> {
     }
 }
 
-fn path_key(path: &Path) -> String {
+pub(crate) fn path_key(path: &Path) -> String {
     let raw = path.to_string_lossy().replace('\\', "/");
     let raw = if raw
         .get(..8)

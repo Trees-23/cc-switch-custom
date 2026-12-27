@@ -287,7 +287,15 @@ export const providersApi = {
     updates: ProviderSortUpdate[],
     appId: AppId,
   ): Promise<boolean> {
-    refuseUnscopedEnvironmentAction(appId);
+    const environment = environmentFor(appId);
+    if (environment)
+      return runEnvironmentMutation(() =>
+        environmentProviderApi.updateSortOrder(
+          environment,
+          environmentTool(appId),
+          updates,
+        ),
+      );
     return await invoke("update_providers_sort_order", { updates, app: appId });
   },
 

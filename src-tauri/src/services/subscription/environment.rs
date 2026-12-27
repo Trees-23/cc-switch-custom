@@ -81,6 +81,36 @@ pub(crate) async fn get_environment_quota(
     get_with_query(context, tool, query_credentials).await
 }
 
+/// Read only the plan paired with this target's login; never consult the host
+/// account manager or refresh the login to obtain a display label.
+pub(crate) fn read_environment_claude_plan(
+    context: &EnvironmentContext,
+) -> Result<Option<crate::services::claude_account::AccountPlan>, String> {
+    use crate::execution_environment::{canonical_existing_ancestor, path_key};
+    let tool = EnvironmentTool::Claude;
+    let read = EnvironmentWrite::inspect(context, tool).map_err(|e| e.to_string())?;
+    let directory = context.directory(tool);
+    let credential = directory.join(".credentials.json");
+    read.validate_file(&credential).map_err(|e| e.to_string())?;
+    let Some(json) = read_text(&credential)? else {
+        return Ok(None);
+    };
+    let parent = if path_key(directory) == path_key(&context.home().join(".claude")) {
+        context.home()
+    } else {
+        directory
+    };
+    let profile_path = parent.join(".claude.json");
+    let resolved_parent = canonical_existing_ancestor(parent).map_err(|e| e.to_string())?;
+    let resolved_profile = canonical_existing_ancestor(&profile_path).map_err(|e| e.to_string())?;
+    if resolved_profile.parent().map(path_key) != Some(path_key(&resolved_parent)) {
+        return Err("所选环境的 Claude 资料文件指向其他目录，未读取套餐".into());
+    }
+    let profile = read_text(&profile_path)?
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    Ok(super::plan_from_credentials_json(&json, profile.as_ref()))
+}
+
 async fn get_with_query<F, Fut>(
     context: &EnvironmentContext,
     tool: EnvironmentTool,
@@ -291,6 +321,33 @@ mod tests {
             assert!(read_credentials(&context, EnvironmentTool::Codex).is_err());
             assert_eq!(fs::read_to_string(&file).unwrap(), text);
         }
+    }
+
+    #[test]
+    fn environment_claude_plan_uses_only_paired_login_and_profile_without_writes() {
+        let root = tempfile::tempdir().unwrap();
+        let source = context(root.path());
+        assert_eq!(read_environment_claude_plan(&source).unwrap(), None);
+        assert!(!source.home().exists());
+        let directory = source.directory(EnvironmentTool::Claude);
+        fs::create_dir_all(directory).unwrap();
+        let credentials = directory.join(".credentials.json");
+        fs::write(&credentials, r#"{"claudeAiOauth":{"accessToken":"synthetic","refreshToken":"synthetic-refresh","subscriptionType":"max"},"organizationUuid":"org-one"}"#).unwrap();
+        let profile = source.home().join(".claude.json");
+        let profile_text = r#"{"oauthAccount":{"accountUuid":"account-one","organizationUuid":"org-one","planDisplayName":"Paired Plan"}}"#;
+        fs::write(&profile, profile_text).unwrap();
+        let plan = read_environment_claude_plan(&source).unwrap().unwrap();
+        assert_eq!(plan.subscription_type.as_deref(), Some("max"));
+        assert_eq!(plan.display_name.as_deref(), Some("Paired Plan"));
+        fs::write(&profile, profile_text.replace("org-one", "org-other")).unwrap();
+        let other = read_environment_claude_plan(&source).unwrap().unwrap();
+        assert_eq!(other.display_name, None);
+        assert_eq!(other.subscription_type.as_deref(), Some("max"));
+        fs::write(&profile, profile_text).unwrap();
+        fs::remove_file(&credentials).unwrap();
+        assert_eq!(read_environment_claude_plan(&source).unwrap(), None);
+        assert_eq!(fs::read_to_string(&profile).unwrap(), profile_text);
+        assert!(!source.device_store().state_path().exists());
     }
 
     #[test]

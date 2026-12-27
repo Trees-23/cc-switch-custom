@@ -841,11 +841,12 @@ function refreshAccountsOnPlanChange(
  */
 export function useClaudeDefaultPlan(enabled: boolean) {
   useExecutionEnvironment();
+  const target = environmentFor("claude") ?? null;
   return useQuery({
-    queryKey: environmentFor("claude")
-      ? ["claude_official", "default_plan", environmentFor("claude")]
+    queryKey: target
+      ? ["claude_official", "default_plan", target]
       : ["claude_official", "default_plan"],
-    queryFn: () => subscriptionApi.getClaudeDefaultPlan(),
+    queryFn: () => subscriptionApi.getClaudeDefaultPlan(target),
     enabled,
     staleTime: 60 * 1000,
     refetchOnWindowFocus: true,

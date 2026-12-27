@@ -2,6 +2,20 @@ use crate::execution_environment::registry::{self, EnvironmentSelection};
 use crate::execution_environment::{plan_legacy_binding, EnvironmentTool, LegacyBinding};
 
 #[tauri::command]
+pub async fn get_environment_claude_default_plan(
+    state: tauri::State<'_, crate::store::AppState>,
+    environment: EnvironmentSelection,
+) -> Result<Option<crate::services::claude_account::AccountPlan>, String> {
+    super::run_db_task(&state, move |state| {
+        let bindings = registry::legacy_bindings(&state.db)?;
+        let context = registry::resolve(environment, &bindings)?;
+        crate::services::subscription::read_environment_claude_plan(&context)
+            .map_err(crate::error::AppError::Message)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn get_environment_subscription_quota(
     state: tauri::State<'_, crate::store::AppState>,
     environment: EnvironmentSelection,
@@ -96,6 +110,21 @@ pub async fn save_environment_provider(
     super::run_db_task(&state, move |state| {
         with_environment(state, environment, tool, |source| {
             source.save(provider, editor, adding)
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn update_environment_providers_sort_order(
+    state: tauri::State<'_, crate::store::AppState>,
+    environment: EnvironmentSelection,
+    tool: EnvironmentTool,
+    updates: Vec<crate::services::provider::ProviderSortUpdate>,
+) -> Result<bool, String> {
+    super::run_db_task(&state, move |state| {
+        with_environment(state, environment, tool, |source| {
+            source.update_sort_order(updates)
         })
     })
     .await

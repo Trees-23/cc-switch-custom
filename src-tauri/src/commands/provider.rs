@@ -1046,6 +1046,48 @@ async fn query_provider_usage_for_row(
 #[allow(non_snake_case)]
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
+pub async fn test_environment_usage_script(
+    state: State<'_, AppState>,
+    environment: crate::execution_environment::registry::EnvironmentSelection,
+    tool: crate::execution_environment::EnvironmentTool,
+    id: String,
+    script_code: String,
+    timeout: Option<u64>,
+    api_key: Option<String>,
+    base_url: Option<String>,
+    access_token: Option<String>,
+    user_id: Option<String>,
+    template_type: Option<String>,
+) -> Result<crate::provider::UsageResult, String> {
+    let provider = super::run_db_task(&state, move |state| {
+        super::execution_environment::with_environment(state, environment, tool, |source| {
+            source
+                .snapshot()?
+                .providers
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| AppError::Message("该环境中不存在此供应商".into()))
+        })
+    })
+    .await?;
+    crate::services::provider::test_usage_script_for_provider(
+        &tool.app_type(),
+        &provider,
+        &script_code,
+        timeout.unwrap_or(10),
+        api_key.as_deref(),
+        base_url.as_deref(),
+        access_token.as_deref(),
+        user_id.as_deref(),
+        template_type.as_deref(),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[allow(non_snake_case)]
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
 pub async fn testUsageScript(
     state: State<'_, AppState>,
     #[allow(non_snake_case)] providerId: String,

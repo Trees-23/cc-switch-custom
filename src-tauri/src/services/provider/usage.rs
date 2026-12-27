@@ -283,9 +283,37 @@ pub async fn test_usage_script(
         )
     })?;
 
+    test_usage_script_for_provider(
+        &app_type,
+        provider,
+        script_code,
+        timeout,
+        api_key,
+        base_url,
+        access_token,
+        user_id,
+        template_type,
+    )
+    .await
+}
+
+/// Uses an already captured provider row. The environment caller must resolve
+/// that row before awaiting; no legacy database or live-login fallback here.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn test_usage_script_for_provider(
+    app_type: &AppType,
+    provider: &crate::provider::Provider,
+    script_code: &str,
+    timeout: u64,
+    api_key: Option<&str>,
+    base_url: Option<&str>,
+    access_token: Option<&str>,
+    user_id: Option<&str>,
+    template_type: Option<&str>,
+) -> Result<UsageResult, AppError> {
     // Resolve like the real query so testing matches what a saved script does:
     // explicit values win, empty ones fall back to the provider config.
-    let (api_key, base_url) = resolve_script_credentials(&app_type, provider, api_key, base_url);
+    let (api_key, base_url) = resolve_script_credentials(app_type, provider, api_key, base_url);
 
     execute_and_format_usage_result(
         script_code,

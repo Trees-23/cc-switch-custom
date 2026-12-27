@@ -431,6 +431,45 @@ impl EnvironmentProviders<'_> {
         Ok(())
     }
 
+    pub fn update_sort_order(
+        &self,
+        updates: Vec<super::ProviderSortUpdate>,
+    ) -> Result<bool, AppError> {
+        self.require_direct()?;
+        let write = EnvironmentWrite::begin(self.context, self.tool)?;
+        let (mut library, saved) = self.library()?;
+        let current = self.current(&write, &library, saved)?;
+        let mut seen = std::collections::HashSet::new();
+        for update in &updates {
+            if !seen.insert(&update.id) || !library.providers.contains_key(&update.id) {
+                return Err(AppError::Message("排序包含重复或不存在的环境供应商".into()));
+            }
+        }
+        let mut changed = false;
+        for update in updates {
+            let provider = library
+                .providers
+                .get_mut(&update.id)
+                .expect("validated provider");
+            changed |= provider.sort_index != Some(update.sort_index);
+            provider.sort_index = Some(update.sort_index);
+        }
+        if !changed {
+            return Ok(false);
+        }
+        let patch = WholeFile::Write(
+            serde_json::to_vec(&library).map_err(|e| AppError::Message(e.to_string()))?,
+        );
+        write.run(
+            &[FileChange {
+                file: LiveFile::private(self.library_path()),
+                patch: &patch,
+            }],
+            PendingTarget::pointer(current),
+        )?;
+        Ok(true)
+    }
+
     pub fn delete(&self, id: &str) -> Result<(), AppError> {
         self.require_direct()?;
         let write = EnvironmentWrite::begin(self.context, self.tool)?;

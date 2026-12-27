@@ -27,9 +27,11 @@ export const subscriptionApi = {
   getClaudeAccountQuota: (accountId: string): Promise<ClaudeAccountQuota> =>
     invoke("get_claude_account_quota", { accountId }),
   /** Claude Code 默认登录的套餐（没绑账号的官方卡显示） */
-  getClaudeDefaultPlan: (): Promise<ClaudeAccountPlan | null> =>
-    environmentFor("claude")
-      ? Promise.resolve(null)
+  getClaudeDefaultPlan: (
+    target: "windows" | "wsl" | null | undefined = environmentFor("claude"),
+  ): Promise<ClaudeAccountPlan | null> =>
+    target
+      ? invoke("get_environment_claude_default_plan", { environment: target })
       : invoke("get_claude_default_plan"),
   getAgyAccountQuota: (
     accountId: string,

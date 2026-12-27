@@ -70,7 +70,9 @@ pub(crate) use live::{
 };
 
 use live::remove_provider_from_live;
-pub(crate) use usage::{query_usage_for_provider, validate_usage_script};
+pub(crate) use usage::{
+    query_usage_for_provider, test_usage_script_for_provider, validate_usage_script,
+};
 
 /// Codex official providers are safe to select during takeover: Codex keeps
 /// ownership of the active ChatGPT login and the proxy only forwards the

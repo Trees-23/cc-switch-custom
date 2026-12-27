@@ -49,6 +49,46 @@ fn service<'a>(
 }
 
 #[test]
+fn environment_provider_sort_is_atomic_and_does_not_touch_clients_or_other_target() {
+    let (_dir, context, db) = fixture();
+    let (_other_dir, other_context, _) = fixture();
+    db.save_provider(&AppType::Claude, &claude("a")).unwrap();
+    db.save_provider(&AppType::Claude, &claude("b")).unwrap();
+    let source = service(&db, &context, EnvironmentTool::Claude);
+    let other = service(&db, &other_context, EnvironmentTool::Claude);
+    let update = |id: &str, index| super::super::ProviderSortUpdate {
+        id: id.into(),
+        sort_index: index,
+    };
+    assert!(source
+        .update_sort_order(vec![update("a", 1), update("missing", 0)])
+        .is_err());
+    assert!(!source.library_path().exists());
+    assert!(source
+        .update_sort_order(vec![update("a", 1), update("a", 0)])
+        .is_err());
+    assert!(!source.library_path().exists());
+    assert!(source
+        .update_sort_order(vec![update("a", 1), update("b", 0)])
+        .unwrap());
+    assert_eq!(
+        source.snapshot().unwrap().providers["a"].sort_index,
+        Some(1)
+    );
+    assert_eq!(other.snapshot().unwrap().providers["a"].sort_index, None);
+    assert_eq!(
+        db.get_all_providers(&AppType::Claude).unwrap()["a"].sort_index,
+        None
+    );
+    let saved = fs::read(source.library_path()).unwrap();
+    assert!(!source.update_sort_order(vec![update("a", 1)]).unwrap());
+    assert_eq!(fs::read(source.library_path()).unwrap(), saved);
+    assert!(source.snapshot().unwrap().current_provider_id.is_empty());
+    assert!(!context.directory(EnvironmentTool::Claude).exists());
+    assert!(!context.directory(EnvironmentTool::Codex).exists());
+}
+
+#[test]
 fn environment_provider_view_is_read_only_and_legacy_current_has_explicit_owner() {
     let (dir, context, db) = fixture();
     db.save_provider(&AppType::Claude, &claude("a")).unwrap();

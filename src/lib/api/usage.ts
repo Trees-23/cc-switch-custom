@@ -1,8 +1,4 @@
-import {
-  environmentFor,
-  environmentTool,
-  refuseUnscopedEnvironmentAction,
-} from "@/lib/executionEnvironment";
+import { environmentFor, environmentTool } from "@/lib/executionEnvironment";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   UsageSummary,
@@ -47,7 +43,20 @@ export const usageApi = {
     userId?: string,
     templateType?: TemplateType,
   ): Promise<UsageResult> => {
-    refuseUnscopedEnvironmentAction(appId);
+    const environment = environmentFor(appId);
+    if (environment)
+      return invoke("test_environment_usage_script", {
+        environment,
+        tool: environmentTool(appId),
+        id: providerId,
+        scriptCode,
+        timeout,
+        apiKey,
+        baseUrl,
+        accessToken,
+        userId,
+        templateType,
+      });
     return invoke("testUsageScript", {
       providerId,
       app: appId,

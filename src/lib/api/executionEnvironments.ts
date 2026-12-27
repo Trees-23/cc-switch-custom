@@ -64,6 +64,16 @@ export const environmentProviderApi = {
       "save_environment_provider",
       { environment, tool, provider, editor, adding },
     ),
+  updateSortOrder: (
+    environment: "windows" | "wsl",
+    tool: EnvironmentTool,
+    updates: import("./providers").ProviderSortUpdate[],
+  ) =>
+    invoke<boolean>("update_environment_providers_sort_order", {
+      environment,
+      tool,
+      updates,
+    }),
   delete: (environment: "windows" | "wsl", tool: EnvironmentTool, id: string) =>
     invoke<boolean>("delete_environment_provider", { environment, tool, id }),
   editorView: (

@@ -145,7 +145,9 @@ impl SubscriptionQuota {
 }
 
 mod environment;
-pub(crate) use environment::{as_usage as environment_quota_as_usage, get_environment_quota};
+pub(crate) use environment::{
+    as_usage as environment_quota_as_usage, get_environment_quota, read_environment_claude_plan,
+};
 
 // ── Claude 凭据读取 ──────────────────────────────────────
 
