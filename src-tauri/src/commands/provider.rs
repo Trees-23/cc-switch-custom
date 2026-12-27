@@ -642,6 +642,7 @@ pub async fn queryProviderUsage(
 #[tauri::command]
 pub async fn query_environment_provider_usage(
     state: State<'_, AppState>,
+    codex_oauth: State<'_, super::CodexOAuthState>,
     copilot_state: State<'_, CopilotAuthState>,
     xai_state: State<'_, XaiOAuthState>,
     environment: crate::execution_environment::registry::EnvironmentSelection,
@@ -649,17 +650,32 @@ pub async fn query_environment_provider_usage(
     id: String,
 ) -> Result<crate::provider::UsageResult, String> {
     let target_id = id.clone();
-    let provider = run_db_task(&state, move |state| {
+    let (provider, context, claude_slot) = run_db_task(&state, move |state| {
         super::execution_environment::with_environment(state, environment, tool, |source| {
-            source
+            let provider = source
                 .snapshot()?
                 .providers
                 .get(&target_id)
                 .cloned()
-                .ok_or_else(|| AppError::Message("该环境中不存在此供应商".into()))
+                .ok_or_else(|| AppError::Message("该环境中不存在此供应商".into()))?;
+            let slot = if tool == crate::execution_environment::EnvironmentTool::Claude {
+                if let Some(account) =
+                    crate::services::provider::claude_official::bound_account(&provider)
+                {
+                    source.claude_account_slot(&account)?
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            Ok::<_, AppError>((provider, source.context.clone(), slot))
         })
     })
     .await?;
+    if provider.uses_proxy_injected_oauth() {
+        return Err("此供应商的路由认证未接入双环境直连模式".into());
+    }
     let official_script = provider
         .meta
         .as_ref()
@@ -669,24 +685,35 @@ pub async fn query_environment_provider_usage(
                 && script.template_type.as_deref() == Some(TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION)
         });
     if official_script && provider.has_official_category() {
-        let managed = match tool {
+        let quota = match tool {
             crate::execution_environment::EnvironmentTool::Claude => {
-                crate::services::provider::claude_official::bound_account(&provider).is_some()
+                if let Some(account) =
+                    crate::services::provider::claude_official::bound_account(&provider)
+                {
+                    crate::services::subscription::get_environment_claude_account_quota(
+                        claude_slot,
+                        account,
+                    )
+                    .await
+                    .map(|result| result.quota)
+                } else {
+                    crate::services::subscription::get_environment_quota(&context, tool).await
+                }
             }
             crate::execution_environment::EnvironmentTool::Codex => {
-                ProviderService::managed_codex_oauth_account_id(&provider).is_some()
+                if let Some(account) = ProviderService::managed_codex_oauth_account_id(&provider) {
+                    crate::services::subscription::get_environment_codex_account_quota(
+                        &context,
+                        &codex_oauth.0,
+                        Some(account),
+                    )
+                    .await
+                } else {
+                    crate::services::subscription::get_environment_quota(&context, tool).await
+                }
             }
         };
-        if !managed && !provider.uses_proxy_injected_oauth() {
-            let context = run_db_task(&state, move |state| {
-                let bindings = crate::execution_environment::registry::legacy_bindings(&state.db)?;
-                crate::execution_environment::registry::resolve(environment, &bindings)
-            })
-            .await?;
-            return crate::services::subscription::get_environment_quota(&context, tool)
-                .await
-                .map(crate::services::subscription::environment_quota_as_usage);
-        }
+        return quota.map(crate::services::subscription::environment_quota_as_usage);
     }
     query_provider_usage_for_row(
         &state,

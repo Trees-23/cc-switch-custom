@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { executionEnvironmentSnapshot } from "@/lib/executionEnvironment";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AppId } from "@/lib/api/types";
@@ -48,6 +49,7 @@ export function useTrayNavigation(
   handlerRef.current = onNavigate;
 
   useEffect(() => {
+    if (executionEnvironmentSnapshot().enabled) return;
     let disposed = false;
     let unlisten: UnlistenFn | undefined;
 
@@ -90,6 +92,7 @@ export function useTrayNavigation(
  */
 export function useTrayAppPageSeen(app: AppId | null): void {
   useEffect(() => {
+    if (executionEnvironmentSnapshot().enabled) return;
     if (!app) return;
     const report = () => {
       invoke("tray_app_page_seen", { appType: app }).catch((error) =>

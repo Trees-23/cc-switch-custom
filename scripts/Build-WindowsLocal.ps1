@@ -40,10 +40,20 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' }
     }
     if (-not (Test-Path -LiteralPath 'dist\index.html')) { throw 'Build the frontend first, or pass -PrepareFrontend.' }
-    & $cargo "+$toolchain" build --locked --release --manifest-path src-tauri/Cargo.toml --bin cc-switch
+    # A standalone desktop must embed frontendDist. Without custom-protocol,
+    # even a release Cargo build targets devUrl and needs a Vite server.
+    & $cargo "+$toolchain" build --locked --release --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml --bin cc-switch
     if ($LASTEXITCODE -ne 0) { throw 'Complete desktop executable build failed.' }
     $executable = Join-Path $repoRoot 'src-tauri\target\release\cc-switch.exe'
     if (-not (Test-Path -LiteralPath $executable)) { throw 'Expected executable was not generated.' }
+    # The acceptance launcher must never accidentally run an older executable
+    # which ignores its isolation variables and forwards to the daily instance.
+    $acceptanceSource = Get-Content -LiteralPath (Join-Path $repoRoot 'src-tauri\src\lib.rs') -Raw
+    [ordered]@{
+        sha256 = (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash
+        embeddedRenderer = $true
+        nativeAcceptance = $acceptanceSource.Contains('execution_environment::acceptance::configure')
+    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $repoRoot 'src-tauri\target\release\cc-switch.local-build.json') -Encoding utf8
     Get-Item -LiteralPath $executable | Select-Object FullName, Length, LastWriteTime
     if ($Bundle) {
         # Local installers are not official updater releases and require no signing secret.

@@ -115,6 +115,15 @@ pub async fn save_settings(
 ) -> Result<bool, String> {
     let existing = crate::settings::get_settings();
     let merged = merge_settings_for_save(settings, &existing);
+    if crate::execution_environment::registry::preview_enabled() {
+        if !crate::execution_environment::runtime_policy::ui_settings_change_only(
+            &existing, &merged,
+        )? {
+            return Err("此设置涉及全局客户端或后台行为，双环境模式下尚未执行修改".into());
+        }
+        crate::settings::update_settings(merged).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
     let unify_codex_changed =
         merged.unify_codex_session_history != existing.unify_codex_session_history;
     let unify_codex_enabled = merged.unify_codex_session_history;

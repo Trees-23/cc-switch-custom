@@ -14,6 +14,8 @@ import { providersApi } from "@/lib/api/providers";
 import { proxyApi } from "@/lib/api/proxy";
 import { usageApi } from "@/lib/api/usage";
 import { providersQueryOptions } from "@/lib/query/queries";
+import { checkAllEnvConflicts } from "@/lib/api/env";
+import { syncModelsDevPricingOnStartup } from "@/lib/modelsDevAutoSync";
 import { usageKeys } from "@/lib/query/usage";
 import { EnvironmentSelector } from "@/components/shell/EnvironmentSelector";
 import { createEditProviderStore } from "@/components/providers/editProviderStore";
@@ -46,6 +48,35 @@ afterEach(async () => {
 });
 
 describe("execution environment integration", () => {
+  it("does not prefetch unsupported tools through legacy paths or legacy cache keys", async () => {
+    const options = providersQueryOptions("zcode");
+    expect(options.enabled).toBe(false);
+    expect(options.queryKey).toEqual([
+      "providers",
+      "zcode",
+      "environment",
+      "unsupported",
+    ]);
+    expect(await options.queryFn()).toEqual({
+      providers: {},
+      currentProviderId: "",
+    });
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("pauses legacy automatic pricing sync and host environment scans", async () => {
+    expect(await syncModelsDevPricingOnStartup()).toMatchObject({
+      skipped: true,
+    });
+    expect(await checkAllEnvConflicts()).toEqual({
+      claude: [],
+      codex: [],
+      gemini: [],
+      grokbuild: [],
+    });
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("view selection does not invoke a credential switch", () => {
     expect(environmentFor("codex")).toBe("wsl");
     selectExecutionEnvironment("windows");
@@ -187,14 +218,50 @@ describe("execution environment integration", () => {
     expect(call).toHaveBeenLastCalledWith("get_claude_default_plan");
   });
 
-  it("unadapted route/terminal actions cannot reach the legacy mutation endpoints", async () => {
+  it("unadapted route actions cannot reach the legacy mutation endpoints", async () => {
     await expect(
       proxyApi.setProxyTakeoverForApp("codex", true),
     ).rejects.toThrow("双环境适配");
-    await expect(
-      providersApi.openTerminal(provider.id, "codex"),
-    ).rejects.toThrow("双环境适配");
     expect(call).not.toHaveBeenCalled();
+  });
+
+  it("terminal and live import retain the target captured at invocation", async () => {
+    call.mockResolvedValue(true);
+    await providersApi.openTerminal(provider.id, "codex", {
+      cwd: "D:/synthetic",
+      extraArgs: "--synthetic",
+    });
+    expect(call).toHaveBeenLastCalledWith(
+      "open_environment_provider_terminal",
+      expect.objectContaining({
+        environment: "wsl",
+        tool: "codex",
+        id: provider.id,
+        cwd: "D:/synthetic",
+        extraArgs: "--synthetic",
+      }),
+    );
+    selectExecutionEnvironment("windows");
+    await providersApi.importDefault("claude");
+    expect(call).toHaveBeenLastCalledWith("import_environment_default_config", {
+      environment: "windows",
+      tool: "claude",
+    });
+  });
+
+  it("managed account quota keys also carry an explicit environment", async () => {
+    call.mockResolvedValue({ success: false, tiers: [] });
+    await subscriptionApi.getCodexOauthQuota("synthetic-account", "wsl");
+    expect(call).toHaveBeenLastCalledWith(
+      "get_environment_codex_account_quota",
+      { environment: "wsl", accountId: "synthetic-account" },
+    );
+    selectExecutionEnvironment("windows");
+    await subscriptionApi.getClaudeAccountQuota("synthetic-account", "wsl");
+    expect(call).toHaveBeenLastCalledWith(
+      "get_environment_claude_account_quota",
+      { environment: "wsl", accountId: "synthetic-account" },
+    );
   });
 
   it("official quota reads carry the selected target and never call the host quota endpoint", async () => {

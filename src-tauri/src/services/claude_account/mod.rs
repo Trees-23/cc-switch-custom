@@ -248,7 +248,7 @@ impl ClaudeAccountManager {
         let config_dir = layout::config_dir(&self.data_dir, &local_id);
         layout::assert_config_dir(&self.data_dir, &config_dir)?;
         create_private_dir(&config_dir)?;
-        {
+        if !crate::execution_environment::registry::preview_enabled() {
             // 登录前先接好共享目录，Claude Code 首次启动就写进共享的位置
             let config_dir = config_dir.clone();
             let _ = tokio::task::spawn_blocking(move || sync_shared(&config_dir)).await;

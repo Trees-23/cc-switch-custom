@@ -22,6 +22,11 @@ use super::{
     claude_editor, codex_direct, codex_editor, EditorSave, EditorView, ProviderMutationResult,
 };
 
+mod auth;
+pub(crate) use auth::pending as pending_claude_auth;
+mod operations;
+pub(crate) use operations::TerminalInput;
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Library {
@@ -120,17 +125,11 @@ impl EnvironmentProviders<'_> {
         if provider.id.trim().is_empty() || provider.name.trim().is_empty() {
             return Err(AppError::Message("供应商标识和名称不能为空".into()));
         }
-        // Default/native subscriptions stay supported. Managed account switching
-        // still invokes host-only auth guards; reject it before any file changes
-        // until those guards also accept the target context.
-        let managed = match self.tool {
-            EnvironmentTool::Claude => super::claude_official::bound_account(provider).is_some(),
-            EnvironmentTool::Codex => {
-                super::ProviderService::managed_codex_oauth_account_id(provider).is_some()
-            }
-        };
-        if managed || provider.uses_proxy_injected_oauth() {
-            return Err(AppError::Message("此配置使用托管账号或路由认证，双环境认证适配尚未完成；可使用目标环境已有的官方登录或直连 Key 配置".into()));
+        // OAuth which requires a local request router is a separate mode.
+        if provider.uses_proxy_injected_oauth() {
+            return Err(AppError::Message(
+                "此供应商依赖本地路由，当前双环境直连模式未执行切换".into(),
+            ));
         }
         Ok(())
     }
@@ -156,11 +155,21 @@ impl EnvironmentProviders<'_> {
         })
     }
 
+    #[cfg(test)]
     pub fn switch(&self, id: &str) -> Result<super::SwitchResult, AppError> {
+        self.switch_with_auth(id, &codex_direct::Prepared::default())
+    }
+
+    pub(crate) fn switch_with_auth(
+        &self,
+        id: &str,
+        auth: &codex_direct::Prepared,
+    ) -> Result<super::SwitchResult, AppError> {
         self.require_direct()?;
         let write = EnvironmentWrite::begin(self.context, self.tool)?;
         let (library, saved) = self.library()?;
         let current = self.current(&write, &library, saved)?;
+        self.recover_claude_auth(&write, &library, current.as_deref())?;
         let previous = current.as_ref().and_then(|id| library.providers.get(id));
         let provider = library
             .providers
@@ -170,7 +179,12 @@ impl EnvironmentProviders<'_> {
         if let Some(previous) = previous {
             self.require_compatible(previous)?;
         }
-        self.publish(&write, &library, previous, Some(provider), None, true)?;
+        if self.tool == EnvironmentTool::Codex {
+            auth.validate_environment(self.context, previous, Some(provider))?;
+        }
+        self.with_claude_auth(&write, Some(provider), || {
+            self.publish(&write, &library, previous, Some(provider), None, true, auth)
+        })?;
         Ok(super::SwitchResult {
             warnings: vec!["environment_restart_required".into()],
             ..Default::default()
@@ -180,16 +194,28 @@ impl EnvironmentProviders<'_> {
     /// Save the original editor's changes through its original three-way diff.
     /// The library is an environment-owned snapshot of the shared legacy seed;
     /// saving here never mutates the seed or the other environment's records.
+    #[cfg(test)]
     pub fn save(
+        &self,
+        provider: Provider,
+        editor: Option<EditorSave>,
+        adding: bool,
+    ) -> Result<ProviderMutationResult, AppError> {
+        self.save_with_auth(provider, editor, adding, &codex_direct::Prepared::default())
+    }
+
+    pub(crate) fn save_with_auth(
         &self,
         mut provider: Provider,
         editor: Option<EditorSave>,
         adding: bool,
+        auth: &codex_direct::Prepared,
     ) -> Result<ProviderMutationResult, AppError> {
         self.require_direct()?;
         let write = EnvironmentWrite::begin(self.context, self.tool)?;
         let (mut library, saved) = self.library()?;
         let current = self.current(&write, &library, saved)?;
+        self.recover_claude_auth(&write, &library, current.as_deref())?;
         let existing = library.providers.get(&provider.id).cloned();
         if adding == existing.is_some() {
             return Err(AppError::Message(
@@ -268,103 +294,112 @@ impl EnvironmentProviders<'_> {
             patch: &library_patch,
         };
         let target = (active || first).then_some(&provider);
+        if self.tool == EnvironmentTool::Codex && target.is_some() {
+            auth.validate_environment(self.context, previous.as_ref(), target)?;
+        }
         let pointer = PendingTarget::pointer(if first {
             Some(provider.id.clone())
         } else {
             current.clone()
         });
-        let changed = match self.tool {
-            EnvironmentTool::Claude => {
-                let key_patch = if let Some(plan) = &claude_plan {
-                    let patch = claude_editor::environment_patch(
-                        plan,
-                        editor.as_ref().unwrap().on_conflict,
-                        previous.as_ref(),
-                        target,
-                    );
-                    write
-                        .run(
-                            &[
-                                FileChange {
-                                    file: self.claude_file(),
-                                    patch: &patch,
-                                },
-                                extra,
-                            ],
-                            pointer,
-                        )?
-                        .changed
-                } else if let Some(target) = target {
-                    let prev = previous
-                        .as_ref()
-                        .map(|p| ClaudeProjection::of(&p.settings_config));
-                    let mut patch = direct_patch(
-                        prev.as_ref(),
-                        &ClaudeProjection::of(&target.settings_config),
-                    );
-                    super::claude_official::strip_from_patch(&mut patch);
-                    write
-                        .run(
-                            &[
-                                FileChange {
-                                    file: self.claude_file(),
-                                    patch: &patch,
-                                },
-                                extra,
-                            ],
-                            pointer,
-                        )?
-                        .changed
-                } else {
-                    write.run(&[extra], pointer)?.changed
-                };
-                key_patch
-            }
-            EnvironmentTool::Codex => {
-                if let Some(target) = target {
-                    let owner = previous
-                        .as_ref()
-                        .map_or(codex_direct::Owner::None, codex_direct::Owner::Provider);
-                    let planned = codex_direct::plan_in_environment(
-                        self.db,
-                        &owner,
-                        &codex_direct::Target::Direct(Some(target)),
-                        &library.providers,
-                    )?;
-                    codex_direct::run_in_environment(
-                        self.db,
-                        planned,
-                        pointer,
-                        codex_plan.as_ref().map(|p| &p.edits),
-                        self.context,
-                        &write,
-                        &[extra],
-                    )?
-                    .changed
-                } else if let Some(plan) = &codex_plan {
-                    if plan.edits.is_empty() {
-                        write.run(&[extra], pointer)?.changed
-                    } else {
+        let changed = self.with_claude_auth(&write, target, || {
+            Ok(match self.tool {
+                EnvironmentTool::Claude => {
+                    let key_patch = if let Some(plan) = &claude_plan {
+                        let patch = claude_editor::environment_patch(
+                            plan,
+                            editor.as_ref().unwrap().on_conflict,
+                            previous.as_ref(),
+                            target,
+                        );
                         write
                             .run(
                                 &[
                                     FileChange {
-                                        file: LiveFile::private(
-                                            self.context.directory(self.tool).join("config.toml"),
-                                        ),
-                                        patch: &plan.edits,
+                                        file: self.claude_file(),
+                                        patch: &patch,
                                     },
                                     extra,
                                 ],
                                 pointer,
                             )?
                             .changed
-                    }
-                } else {
-                    write.run(&[extra], pointer)?.changed
+                    } else if let Some(target) = target {
+                        let prev = previous
+                            .as_ref()
+                            .map(|p| ClaudeProjection::of(&p.settings_config));
+                        let mut patch = direct_patch(
+                            prev.as_ref(),
+                            &ClaudeProjection::of(&target.settings_config),
+                        );
+                        super::claude_official::strip_from_patch(&mut patch);
+                        write
+                            .run(
+                                &[
+                                    FileChange {
+                                        file: self.claude_file(),
+                                        patch: &patch,
+                                    },
+                                    extra,
+                                ],
+                                pointer,
+                            )?
+                            .changed
+                    } else {
+                        write.run(&[extra], pointer)?.changed
+                    };
+                    key_patch
                 }
-            }
-        };
+                EnvironmentTool::Codex => {
+                    if let Some(target) = target {
+                        let owner = previous
+                            .as_ref()
+                            .map_or(codex_direct::Owner::None, codex_direct::Owner::Provider);
+                        let planned = codex_direct::plan_in_environment_with_auth(
+                            self.db,
+                            &owner,
+                            &codex_direct::Target::Direct(Some(target)),
+                            &library.providers,
+                            auth,
+                        )?;
+                        codex_direct::run_in_environment_with_auth(
+                            self.db,
+                            planned,
+                            auth,
+                            pointer,
+                            codex_plan.as_ref().map(|p| &p.edits),
+                            self.context,
+                            &write,
+                            &[extra],
+                        )?
+                        .changed
+                    } else if let Some(plan) = &codex_plan {
+                        if plan.edits.is_empty() {
+                            write.run(&[extra], pointer)?.changed
+                        } else {
+                            write
+                                .run(
+                                    &[
+                                        FileChange {
+                                            file: LiveFile::private(
+                                                self.context
+                                                    .directory(self.tool)
+                                                    .join("config.toml"),
+                                            ),
+                                            patch: &plan.edits,
+                                        },
+                                        extra,
+                                    ],
+                                    pointer,
+                                )?
+                                .changed
+                        }
+                    } else {
+                        write.run(&[extra], pointer)?.changed
+                    }
+                }
+            })
+        })?;
         Ok(ProviderMutationResult {
             client_config_changed: changed
                 .iter()
@@ -380,6 +415,7 @@ impl EnvironmentProviders<'_> {
         target: Option<&Provider>,
         edits: Option<&super::editor_toml::TomlEdits>,
         set_pointer: bool,
+        auth: &codex_direct::Prepared,
     ) -> Result<(), AppError> {
         let bytes = serde_json::to_vec(library).map_err(|e| AppError::Message(e.to_string()))?;
         let library_patch = WholeFile::Write(bytes);
@@ -411,15 +447,17 @@ impl EnvironmentProviders<'_> {
             EnvironmentTool::Codex => {
                 let owner =
                     previous.map_or(codex_direct::Owner::None, codex_direct::Owner::Provider);
-                let planned = codex_direct::plan_in_environment(
+                let planned = codex_direct::plan_in_environment_with_auth(
                     self.db,
                     &owner,
                     &codex_direct::Target::Direct(target),
                     &library.providers,
+                    auth,
                 )?;
-                codex_direct::run_in_environment(
+                codex_direct::run_in_environment_with_auth(
                     self.db,
                     planned,
+                    auth,
                     pointer,
                     edits,
                     self.context,

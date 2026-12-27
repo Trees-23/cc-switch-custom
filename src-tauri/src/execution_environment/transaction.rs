@@ -36,6 +36,13 @@ impl<'a> EnvironmentWrite<'a> {
                 "该环境有未完成的配置操作，请重试原操作以完成恢复".into(),
             ));
         }
+        if tool == EnvironmentTool::Claude
+            && crate::services::provider::environment::pending_claude_auth(context)?
+        {
+            return Err(AppError::Message(
+                "该环境有未完成的官方登录操作，请重试原操作以恢复".into(),
+            ));
+        }
         Ok(write)
     }
 

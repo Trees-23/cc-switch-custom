@@ -84,6 +84,14 @@ pub struct ManagedAuthDeviceCodeResponse {
 }
 
 fn ensure_auth_provider(auth_provider: &str) -> Result<&'static str, String> {
+    if crate::execution_environment::registry::preview_enabled()
+        && !matches!(
+            auth_provider,
+            AUTH_PROVIDER_CODEX_OAUTH | AUTH_PROVIDER_CLAUDE_OFFICIAL
+        )
+    {
+        return Err("当前双环境模式仅接入 Claude / Codex 官方账号".into());
+    }
     match auth_provider {
         AUTH_PROVIDER_GITHUB_COPILOT => Ok(AUTH_PROVIDER_GITHUB_COPILOT),
         AUTH_PROVIDER_CODEX_OAUTH => Ok(AUTH_PROVIDER_CODEX_OAUTH),

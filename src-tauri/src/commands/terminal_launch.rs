@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use tauri::State;
 
+mod environment;
+pub use environment::*;
+
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 

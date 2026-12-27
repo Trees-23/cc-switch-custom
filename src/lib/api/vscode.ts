@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { environmentFor, environmentTool } from "@/lib/executionEnvironment";
 import type { CustomEndpoint } from "@/types";
 import type { AppId } from "./types";
 
@@ -11,6 +12,12 @@ export interface EndpointLatencyResult {
 
 export const vscodeApi = {
   async getLiveProviderSettings(appId: AppId) {
+    const environment = environmentFor(appId);
+    if (environment)
+      return invoke("read_environment_live_provider_settings", {
+        environment,
+        tool: environmentTool(appId),
+      });
     return await invoke("read_live_provider_settings", { app: appId });
   },
 

@@ -109,6 +109,36 @@ pub(crate) fn catalog_override(path: &str) -> String {
 }
 
 fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, AppError> {
+    build_at(provider, live_text, None)
+}
+
+pub(crate) fn terminal_launch_in_environment(
+    provider: &Provider,
+    live_text: &str,
+    current: bool,
+    config_directory: &str,
+) -> Result<CodexTerminalLaunch, AppError> {
+    if crate::tray::provider_needs_routing(&AppType::Codex, provider) {
+        return Err(AppError::Message(
+            "该配置需要本地路由，不能以直连终端启动".into(),
+        ));
+    }
+    let mut launch = if current {
+        CodexTerminalLaunch::default()
+    } else {
+        build_at(provider, live_text, Some(config_directory))?
+    };
+    launch
+        .env
+        .push((CODEX_HOME_ENV, Some(config_directory.to_owned())));
+    Ok(launch)
+}
+
+fn build_at(
+    provider: &Provider,
+    live_text: &str,
+    config_directory: Option<&str>,
+) -> Result<CodexTerminalLaunch, AppError> {
     let live = live_text.parse::<DocumentMut>().map_err(|err| {
         AppError::localized(
             "codex.terminal.live_unparsable",
@@ -207,7 +237,22 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
     top.extend(codex_direct::exclusive_of(provider, &projection));
     for (key, value) in &mut top {
         if key == "model_catalog_json" {
-            *value = absolute_catalog_pointer(value);
+            *value = if let Some(directory) = config_directory {
+                match value.as_str() {
+                    Some(path)
+                        if !path.starts_with('/') && std::path::Path::new(path).is_relative() =>
+                    {
+                        TomlValue::from(format!(
+                            "{}/{}",
+                            directory.trim_end_matches(['/', '\\']),
+                            path
+                        ))
+                    }
+                    _ => value.clone(),
+                }
+            } else {
+                absolute_catalog_pointer(value)
+            };
         }
     }
     let model = top

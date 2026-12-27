@@ -502,6 +502,8 @@ export function useCodexOauthQuotaByAccountId(
   accountId: string | null,
   options: UseCodexOauthQuotaOptions = {},
 ) {
+  useExecutionEnvironment();
+  const target = environmentFor("codex") ?? null;
   const {
     enabled = true,
     autoQuery = false,
@@ -510,8 +512,13 @@ export function useCodexOauthQuotaByAccountId(
   const policy = useQuotaPolicy();
   const autoAllowed = policy.autoAllowed;
   const query = useQuery({
-    queryKey: ["codex_oauth", "quota", accountId ?? "default"],
-    queryFn: () => subscriptionApi.getCodexOauthQuota(accountId),
+    queryKey: target
+      ? ["codex_oauth", "quota", accountId ?? "default", target]
+      : ["codex_oauth", "quota", accountId ?? "default"],
+    queryFn: () =>
+      target
+        ? subscriptionApi.getCodexOauthQuota(accountId, target)
+        : subscriptionApi.getCodexOauthQuota(accountId),
     enabled: autoAllowed && enabled,
     ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     staleTime:
@@ -521,7 +528,11 @@ export function useCodexOauthQuotaByAccountId(
     retry: 1,
   });
 
-  return useQuotaKeepLastGood(query, accountId ?? "default", policy);
+  return useQuotaKeepLastGood(
+    query,
+    target ? `${target}:${accountId ?? "default"}` : (accountId ?? "default"),
+    policy,
+  );
 }
 
 /**
@@ -788,6 +799,8 @@ export function useClaudeAccountQuota(
   accountId: string,
   options: UseCodexOauthQuotaOptions = {},
 ) {
+  useExecutionEnvironment();
+  const target = environmentFor("claude") ?? null;
   const {
     enabled = true,
     autoQuery = false,
@@ -797,9 +810,13 @@ export function useClaudeAccountQuota(
   const autoAllowed = policy.autoAllowed;
   const queryClient = useQueryClient();
   const query = useQuery({
-    queryKey: ["claude_official", "quota", accountId],
+    queryKey: target
+      ? ["claude_official", "quota", accountId, target]
+      : ["claude_official", "quota", accountId],
     queryFn: async () => {
-      const quota = await subscriptionApi.getClaudeAccountQuota(accountId);
+      const quota = await (target
+        ? subscriptionApi.getClaudeAccountQuota(accountId, target)
+        : subscriptionApi.getClaudeAccountQuota(accountId));
       refreshAccountsOnPlanChange(queryClient, accountId, quota.plan);
       return quota;
     },
@@ -809,7 +826,11 @@ export function useClaudeAccountQuota(
     retry: 1,
   });
 
-  return useQuotaKeepLastGood(query, accountId, policy);
+  return useQuotaKeepLastGood(
+    query,
+    target ? `${target}:${accountId}` : accountId,
+    policy,
+  );
 }
 
 /**

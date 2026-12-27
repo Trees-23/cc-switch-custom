@@ -1,4 +1,8 @@
 import React from "react";
+import {
+  environmentFor,
+  useExecutionEnvironment,
+} from "@/lib/executionEnvironment";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
@@ -29,9 +33,11 @@ const SERVICE_NAME = "Claude";
 const LOGIN_SWITCH_KEY = ["claude-login-switch"] as const;
 
 function useClaudeLoginSwitch() {
+  useExecutionEnvironment();
+  const target = environmentFor("claude");
   return useQuery({
-    queryKey: LOGIN_SWITCH_KEY,
-    queryFn: () => authApi.getClaudeLoginSwitch(),
+    queryKey: target ? [...LOGIN_SWITCH_KEY, target] : LOGIN_SWITCH_KEY,
+    queryFn: () => authApi.getClaudeLoginSwitch(target),
     staleTime: 30000,
   });
 }

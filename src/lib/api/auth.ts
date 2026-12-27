@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { environmentFor } from "@/lib/executionEnvironment";
 import type { WorkBuddyEdition } from "@/config/workbuddy";
 
 export type { WorkBuddyEdition };
@@ -377,6 +378,12 @@ export interface ClaudeLoginSwitchStatus {
   live: string | null;
 }
 
-export async function getClaudeLoginSwitch(): Promise<ClaudeLoginSwitchStatus> {
+export async function getClaudeLoginSwitch(
+  target = environmentFor("claude"),
+): Promise<ClaudeLoginSwitchStatus> {
+  if (target)
+    return invoke("get_environment_claude_login_switch", {
+      environment: target,
+    });
   return invoke<ClaudeLoginSwitchStatus>("get_claude_login_switch");
 }

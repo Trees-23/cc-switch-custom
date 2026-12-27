@@ -12,6 +12,120 @@ enum Credentials {
     Codex(super::CodexCredentials),
 }
 
+pub(crate) async fn get_environment_claude_account_quota(
+    slot: Option<crate::services::claude_account::snapshot::store::Slot>,
+    account: String,
+) -> Result<super::ClaudeAccountQuota, String> {
+    use crate::services::claude_account::snapshot::{
+        self,
+        store::{CredentialStore, FileStore},
+    };
+    let missing = || super::ClaudeAccountQuota {
+        quota: SubscriptionQuota::not_found("claude"),
+        plan: None,
+    };
+    let Some(slot) = slot else {
+        return Ok(missing());
+    };
+    let slot_before = slot.clone();
+    let account_before = account.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        if snapshot::resolve_slot(&account_before, &slot_before, &FileStore, || None).is_none() {
+            return Ok::<_, String>(None);
+        }
+        let secret = FileStore.read(&slot_before).map_err(|e| e.to_string())?;
+        Ok(secret.map(|secret| {
+            let profile = std::fs::read(slot_before.global_config())
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+            let plan = snapshot::login_plan(&secret, profile.as_ref());
+            (secret, plan)
+        }))
+    })
+    .await
+    .map_err(|_| "账号凭据读取任务失败".to_owned())??;
+    let Some((secret, plan)) = found else {
+        return Ok(missing());
+    };
+    let before = secret.fingerprint();
+    let (token, status, message) =
+        super::parse_claude_credentials_json(&String::from_utf8_lossy(&secret.to_bytes()));
+    let result = query_credentials(Credentials::Claude(token, status, message)).await;
+    let unchanged = tokio::task::spawn_blocking(move || {
+        snapshot::resolve_slot(&account, &slot, &FileStore, || None).is_some()
+            && FileStore
+                .read(&slot)
+                .ok()
+                .flatten()
+                .is_some_and(|after| after.fingerprint() == before)
+    })
+    .await
+    .map_err(|_| "账号凭据校验任务失败".to_owned())?;
+    if !unchanged {
+        return Ok(super::ClaudeAccountQuota {
+            quota: SubscriptionQuota::error(
+                "claude",
+                CredentialStatus::ParseError,
+                "查询期间账号登录已变化，请重试".into(),
+            ),
+            plan: None,
+        });
+    }
+    Ok(super::ClaudeAccountQuota {
+        quota: result?,
+        plan: Some(plan),
+    })
+}
+
+pub(crate) async fn get_environment_codex_account_quota(
+    context: &EnvironmentContext,
+    manager: &crate::proxy::providers::codex_oauth_auth::CodexOAuthManager,
+    account: Option<String>,
+) -> Result<SubscriptionQuota, String> {
+    use crate::proxy::providers::codex_oauth_auth::CodexOAuthError;
+    let account = match account {
+        Some(id) => Some(id),
+        None => manager.default_account_id().await,
+    };
+    let Some(account) = account else {
+        return Ok(SubscriptionQuota::not_found("codex_oauth"));
+    };
+    let bundle = match manager
+        .get_valid_token_bundle_in(&account, Some(context))
+        .await
+    {
+        Ok(bundle) => bundle,
+        Err(
+            error @ (CodexOAuthError::NetworkError(_)
+            | CodexOAuthError::TokenFetchFailed(_)
+            | CodexOAuthError::IoError(_)),
+        ) => return Err(error.to_string()),
+        Err(error) => {
+            return Ok(SubscriptionQuota::error(
+                "codex_oauth",
+                CredentialStatus::Expired,
+                error.to_string(),
+            ))
+        }
+    };
+    // This is an account-scoped query, including accounts not currently in use.
+    // Reuse the original protocol without the legacy global routing observer.
+    let (usage, resets) = tokio::join!(
+        super::query_codex_usage(
+            &bundle.access_token,
+            Some(&bundle.chatgpt_account_id),
+            "codex_oauth",
+            "官方账号登录已失效，请重新登录"
+        ),
+        super::query_codex_reset_credits(&bundle.access_token, Some(&bundle.chatgpt_account_id))
+    );
+    let mut quota = usage?;
+    if quota.success {
+        quota.reset_credits = resets;
+    }
+    Ok(quota)
+}
+
 fn read_text(path: &Path) -> Result<Option<String>, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),

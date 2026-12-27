@@ -1,4 +1,8 @@
 import type { ReactNode } from "react";
+import {
+  environmentFor,
+  useExecutionEnvironment,
+} from "@/lib/executionEnvironment";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -30,11 +34,15 @@ import type { ProviderFormData } from "@/lib/schemas/provider";
 export function useClaudeOfficialAddBlockedByWsl(
   appId: AppId | undefined,
 ): boolean | undefined {
+  useExecutionEnvironment();
+  const target = environmentFor("claude");
   const isClaude = appId === "claude";
   // 与 ClaudeOfficialSection 共用同一缓存
   const { data } = useQuery({
-    queryKey: ["claude-login-switch"],
-    queryFn: () => authApi.getClaudeLoginSwitch(),
+    queryKey: target
+      ? ["claude-login-switch", target]
+      : ["claude-login-switch"],
+    queryFn: () => authApi.getClaudeLoginSwitch(target),
     staleTime: 30000,
     enabled: isClaude,
   });

@@ -148,7 +148,7 @@ pub fn switch_drops(state: &AppState, settings_config: &Value) -> Result<SwitchD
     Ok(drops_between(&live, &settings))
 }
 
-fn drops_between(live: &Value, settings: &Value) -> SwitchDrops {
+pub(crate) fn drops_between(live: &Value, settings: &Value) -> SwitchDrops {
     let missing = |from: Option<&Value>, into: Option<&Value>| -> Map<String, Value> {
         let into = into.and_then(Value::as_object);
         from.and_then(Value::as_object)

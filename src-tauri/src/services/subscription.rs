@@ -148,6 +148,9 @@ mod environment;
 pub(crate) use environment::{
     as_usage as environment_quota_as_usage, get_environment_quota, read_environment_claude_plan,
 };
+pub(crate) use environment::{
+    get_environment_claude_account_quota, get_environment_codex_account_quota,
+};
 
 // ── Claude 凭据读取 ──────────────────────────────────────
 

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { environmentFor } from "@/lib/executionEnvironment";
 import type { TFunction } from "i18next";
 import { toast } from "@/lib/toast";
 import { parseHeaderOverrideJson } from "@/lib/requestOverrides";
@@ -168,6 +169,9 @@ export async function fetchCodexOauthModels(
 ): Promise<FetchedModel[]> {
   return invoke("get_codex_oauth_models", {
     accountId: accountId || null,
+    ...(environmentFor("codex")
+      ? { environment: environmentFor("codex") }
+      : {}),
   });
 }
 

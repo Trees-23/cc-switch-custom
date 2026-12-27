@@ -816,9 +816,10 @@ impl CodexOAuthManager {
         Ok(())
     }
 
-    async fn read_managed_live_auth_refresh_for_account(
+    async fn read_managed_live_auth_refresh_for_account_in(
         &self,
         account_id: &str,
+        context: Option<&crate::execution_environment::EnvironmentContext>,
     ) -> Result<Option<(String, Option<String>, Option<i64>)>, CodexOAuthError> {
         let (managed_id_token, managed_workspace) = {
             let accounts = self.accounts.read().await;
@@ -832,13 +833,16 @@ impl CodexOAuthManager {
             })?;
             (account.id_token.clone(), workspace)
         };
-        let Some(live_refresh) =
+        let live_refresh = if let Some(context) = context {
+            crate::codex_config::read_environment_codex_managed_refresh(context, account_id)
+        } else {
             crate::codex_config::read_codex_live_auth_refresh_for_managed_account(
                 account_id,
                 managed_id_token.as_deref(),
             )
-            .map_err(|error| CodexOAuthError::TokenFetchFailed(error.to_string()))?
-        else {
+        }
+        .map_err(|error| CodexOAuthError::TokenFetchFailed(error.to_string()))?;
+        let Some(live_refresh) = live_refresh else {
             return Ok(None);
         };
 
@@ -895,11 +899,20 @@ impl CodexOAuthManager {
         &self,
         account_id: &str,
     ) -> Result<CachedAccessToken, CodexOAuthError> {
+        self.resolve_valid_cached_token_under_lock_in(account_id, None)
+            .await
+    }
+
+    async fn resolve_valid_cached_token_under_lock_in(
+        &self,
+        account_id: &str,
+        context: Option<&crate::execution_environment::EnvironmentContext>,
+    ) -> Result<CachedAccessToken, CodexOAuthError> {
         // Codex CLI may have advanced the shared refresh-token generation since
         // this manager last used the account. Reload it under the same per-account
         // lock before deciding whether a network refresh is necessary.
         if let Some((live_refresh, live_id_token, live_last_refresh_ms)) = self
-            .read_managed_live_auth_refresh_for_account(account_id)
+            .read_managed_live_auth_refresh_for_account_in(account_id, context)
             .await?
         {
             self.adopt_account_refresh_token_under_lock(
@@ -940,7 +953,7 @@ impl CodexOAuthManager {
                 // its newer generation and retry exactly once. Error-code handling
                 // includes OpenAI's `refresh_token_reused` response.
                 let Some((live_refresh, live_id_token, live_last_refresh_ms)) = self
-                    .read_managed_live_auth_refresh_for_account(account_id)
+                    .read_managed_live_auth_refresh_for_account_in(account_id, context)
                     .await?
                     .filter(|(token, _, _)| token.trim() != refresh_token.as_str())
                 else {
@@ -1031,11 +1044,21 @@ impl CodexOAuthManager {
             &stored_refresh_token,
             &last_refresh,
         );
-        if let Err(err) = crate::codex_config::sync_codex_managed_oauth_live_auth_after_refresh(
-            account_id,
-            &refresh_token,
-            &refreshed_auth,
-        ) {
+        let sync = if let Some(context) = context {
+            crate::codex_config::sync_environment_codex_managed_refresh(
+                context,
+                account_id,
+                &refresh_token,
+                &refreshed_auth,
+            )
+        } else {
+            crate::codex_config::sync_codex_managed_oauth_live_auth_after_refresh(
+                account_id,
+                &refresh_token,
+                &refreshed_auth,
+            )
+        };
+        if let Err(err) = sync {
             // The manager token remains valid; a later provider write will
             // retry the live synchronization without rolling it back.
             log::warn!(
@@ -1067,6 +1090,14 @@ impl CodexOAuthManager {
         &self,
         account_id: &str,
     ) -> Result<ManagedTokenBundle, CodexOAuthError> {
+        self.get_valid_token_bundle_in(account_id, None).await
+    }
+
+    pub(crate) async fn get_valid_token_bundle_in(
+        &self,
+        account_id: &str,
+        context: Option<&crate::execution_environment::EnvironmentContext>,
+    ) -> Result<ManagedTokenBundle, CodexOAuthError> {
         let _lifecycle = self.lifecycle_lock.read().await;
         self.ensure_account_ready_for_use(account_id).await?;
         let refresh_lock = self.get_refresh_lock(account_id).await;
@@ -1076,7 +1107,7 @@ impl CodexOAuthManager {
         // account generation lock. Otherwise an adoption between these reads
         // can create an invalid A0 + R1/ID1 mixed bundle.
         let cached = self
-            .resolve_valid_cached_token_under_lock(account_id)
+            .resolve_valid_cached_token_under_lock_in(account_id, context)
             .await?;
 
         // A managed bundle is about to overwrite auth.json. Re-read under the
@@ -1086,7 +1117,7 @@ impl CodexOAuthManager {
         // RefreshTokenInvalid recovery path: the server may disprove manager R0,
         // force-adopt disk R1, and only then produce a safe bundle.
         if let Some((live_refresh, live_id_token, live_last_refresh_ms)) = self
-            .read_managed_live_auth_refresh_for_account(account_id)
+            .read_managed_live_auth_refresh_for_account_in(account_id, context)
             .await?
         {
             let outcome = self
@@ -1193,6 +1224,15 @@ impl CodexOAuthManager {
         &self,
         account_id: &str,
     ) -> Result<CodexLiveAuthSwitchGuard, CodexOAuthError> {
+        self.prepare_live_auth_for_account_switch_away_in(account_id, None)
+            .await
+    }
+
+    pub(crate) async fn prepare_live_auth_for_account_switch_away_in(
+        &self,
+        account_id: &str,
+        context: Option<&crate::execution_environment::EnvironmentContext>,
+    ) -> Result<CodexLiveAuthSwitchGuard, CodexOAuthError> {
         let _lifecycle = self.lifecycle_lock.read().await;
         let refresh_lock = self.get_refresh_lock(account_id).await;
         let _guard = refresh_lock.lock().await;
@@ -1201,7 +1241,7 @@ impl CodexOAuthManager {
             return Ok(CodexLiveAuthSwitchGuard::MissingAccount);
         }
         let Some((live_refresh, live_id_token, live_last_refresh_ms)) = self
-            .read_managed_live_auth_refresh_for_account(account_id)
+            .read_managed_live_auth_refresh_for_account_in(account_id, context)
             .await?
         else {
             return Ok(CodexLiveAuthSwitchGuard::ExistingAccount(None));

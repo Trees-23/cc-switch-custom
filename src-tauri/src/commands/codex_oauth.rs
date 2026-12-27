@@ -106,6 +106,8 @@ fn is_transient_token_error(error: &CodexOAuthError) -> bool {
 pub async fn get_codex_oauth_models(
     account_id: Option<String>,
     state: State<'_, CodexOAuthState>,
+    app_state: State<'_, crate::store::AppState>,
+    environment: Option<crate::execution_environment::registry::EnvironmentSelection>,
 ) -> Result<Vec<FetchedModel>, String> {
     let manager = &state.0;
     let resolved = match account_id
@@ -120,14 +122,32 @@ pub async fn get_codex_oauth_models(
         return Err("No ChatGPT account available".to_string());
     };
 
-    let token = manager
-        .get_valid_token_for_account(&id)
-        .await
-        .map_err(|e| format!("Codex OAuth token unavailable: {e}"))?;
-    let chatgpt_account_id = manager
-        .chatgpt_account_id_for_account(&id)
-        .await
-        .map_err(|e| e.to_string())?;
+    let (token, chatgpt_account_id) = if crate::execution_environment::registry::preview_enabled() {
+        let environment = environment.ok_or("双环境模型查询必须指定环境")?;
+        let context = super::run_db_task(&app_state, move |state| {
+            crate::execution_environment::registry::resolve(
+                environment,
+                &crate::execution_environment::registry::legacy_bindings(&state.db)?,
+            )
+        })
+        .await?;
+        let bundle = manager
+            .get_valid_token_bundle_in(&id, Some(&context))
+            .await
+            .map_err(|e| e.to_string())?;
+        (bundle.access_token, bundle.chatgpt_account_id)
+    } else {
+        (
+            manager
+                .get_valid_token_for_account(&id)
+                .await
+                .map_err(|e| format!("Codex OAuth token unavailable: {e}"))?,
+            manager
+                .chatgpt_account_id_for_account(&id)
+                .await
+                .map_err(|e| e.to_string())?,
+        )
+    };
 
     crate::services::codex_oauth_models::fetch_models_with_token(&token, &chatgpt_account_id).await
 }

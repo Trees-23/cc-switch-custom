@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { executionEnvironmentSnapshot } from "@/lib/executionEnvironment";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { ToolUpgradePreview } from "@/components/settings/ToolUpgradeConfirmDialog";
 import { getToolInstallSourceLabel } from "@/components/settings/ToolInstallRow";
@@ -541,6 +542,7 @@ function commitToolVersionResults(
 // 安装分布：路径、来源（npm / 原生 / Homebrew…）、有没有多处安装。只在本机定位，不跑命令、
 // 不联网。快速重挂、启动时的后台检查和页面共用在途请求；「检查更新」强制重查。
 function loadInstallReports(options?: { force?: boolean }): Promise<void> {
+  if (executionEnvironmentSnapshot().enabled) return Promise.resolve();
   if (!options?.force && installReportsComplete) return Promise.resolve();
   if (!options?.force && inflightInstallations) return inflightInstallations;
   const requestId = ++toolInstallationRequestSequence;

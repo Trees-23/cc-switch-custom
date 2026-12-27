@@ -2,6 +2,7 @@ import {
   environmentFor,
   environmentTool,
   useExecutionEnvironment,
+  executionEnvironmentSnapshot,
 } from "@/lib/executionEnvironment";
 import { environmentProviderApi } from "@/lib/api/executionEnvironments";
 import { useRef } from "react";
@@ -55,15 +56,22 @@ export interface UseProvidersQueryOptions {
  */
 export const providersQueryOptions = (appId: AppId) => {
   const environment = environmentFor(appId);
+  const unsupported = executionEnvironmentSnapshot().enabled && !environment;
   return {
     queryKey: environment
       ? (["providers", appId, "environment", environment] as const)
-      : (["providers", appId] as const),
+      : unsupported
+        ? (["providers", appId, "environment", "unsupported"] as const)
+        : (["providers", appId] as const),
+    enabled: !unsupported,
     // 列表很小：没人订阅时也一直留在缓存里，过了默认的 5 分钟再切过去也不画骨架
     gcTime: Infinity,
     // 不设 staleTime：Pi、Kimi、Copilot CLI 等应用的列表现读客户端自己的文件，终端里改完
     // 切回窗口要立刻重读。只想复用缓存的地方（如授权中心）在自己的订阅上加 staleTime。
     queryFn: async (): Promise<ProvidersQueryData> => {
+      // Shared form helpers prefetch other tools too. They must neither call
+      // legacy path resolvers nor populate the ordinary runtime's cache.
+      if (unsupported) return { providers: {}, currentProviderId: "" };
       if (environment) {
         const result = await environmentProviderApi.get(
           environment,

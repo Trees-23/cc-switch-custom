@@ -2,6 +2,76 @@ use crate::execution_environment::registry::{self, EnvironmentSelection};
 use crate::execution_environment::{plan_legacy_binding, EnvironmentTool, LegacyBinding};
 
 #[tauri::command]
+pub async fn get_environment_claude_login_switch(
+    state: tauri::State<'_, crate::store::AppState>,
+    environment: EnvironmentSelection,
+) -> Result<super::claude_account::ClaudeLoginSwitchStatus, String> {
+    super::run_db_task(&state, move |state| {
+        with_environment(state, environment, EnvironmentTool::Claude, |source| {
+            source.claude_login_status()
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_environment_claude_account_quota(
+    state: tauri::State<'_, crate::store::AppState>,
+    environment: EnvironmentSelection,
+    account_id: String,
+) -> Result<crate::services::subscription::ClaudeAccountQuota, String> {
+    let account = account_id.clone();
+    let slot = super::run_db_task(&state, move |state| {
+        with_environment(state, environment, EnvironmentTool::Claude, |source| {
+            source.claude_account_slot(&account)
+        })
+    })
+    .await?;
+    crate::services::subscription::get_environment_claude_account_quota(slot, account_id).await
+}
+
+#[tauri::command]
+pub async fn get_environment_codex_account_quota(
+    state: tauri::State<'_, crate::store::AppState>,
+    oauth: tauri::State<'_, super::CodexOAuthState>,
+    environment: EnvironmentSelection,
+    account_id: Option<String>,
+) -> Result<crate::services::subscription::SubscriptionQuota, String> {
+    let context = super::run_db_task(&state, move |state| {
+        registry::resolve(environment, &registry::legacy_bindings(&state.db)?)
+    })
+    .await?;
+    crate::services::subscription::get_environment_codex_account_quota(
+        &context, &oauth.0, account_id,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn import_environment_default_config(
+    state: tauri::State<'_, crate::store::AppState>,
+    environment: EnvironmentSelection,
+    tool: EnvironmentTool,
+) -> Result<bool, String> {
+    super::run_db_task(&state, move |state| {
+        with_environment(state, environment, tool, |source| source.import_live())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn read_environment_live_provider_settings(
+    state: tauri::State<'_, crate::store::AppState>,
+    environment: EnvironmentSelection,
+    tool: EnvironmentTool,
+) -> Result<serde_json::Value, String> {
+    super::run_db_task(&state, move |state| {
+        with_environment(state, environment, tool, |source| source.live_settings())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn get_environment_claude_default_plan(
     state: tauri::State<'_, crate::store::AppState>,
     environment: EnvironmentSelection,
@@ -73,6 +143,30 @@ pub(crate) fn with_environment<T>(
     action(&source)
 }
 
+/// Startup owns recovery; listing/viewing environments remains read-only.
+pub(crate) fn recover_on_startup(state: &crate::store::AppState) {
+    let availability = match registry::availability(&state.db) {
+        Ok(value) => value,
+        Err(error) => {
+            log::warn!("环境恢复目标解析失败: {error}");
+            return;
+        }
+    };
+    let mut environments = vec![EnvironmentSelection::Windows];
+    if availability.wsl_available {
+        environments.push(EnvironmentSelection::Wsl);
+    }
+    for environment in environments {
+        for tool in [EnvironmentTool::Claude, EnvironmentTool::Codex] {
+            if let Err(error) =
+                with_environment(state, environment, tool, |source| source.recover_pending())
+            {
+                log::warn!("环境启动恢复未完成 ({environment:?}/{tool:?}): {error}");
+            }
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn get_environment_providers(
     state: tauri::State<'_, crate::store::AppState>,
@@ -88,12 +182,25 @@ pub async fn get_environment_providers(
 #[tauri::command]
 pub async fn switch_environment_provider(
     state: tauri::State<'_, crate::store::AppState>,
+    codex_oauth: tauri::State<'_, super::CodexOAuthState>,
     environment: EnvironmentSelection,
     tool: EnvironmentTool,
     id: String,
 ) -> Result<crate::services::SwitchResult, String> {
+    let auth = prepare_environment_auth(
+        &state,
+        &codex_oauth,
+        environment,
+        tool,
+        Some(id.clone()),
+        None,
+        false,
+    )
+    .await?;
     super::run_db_task(&state, move |state| {
-        with_environment(state, environment, tool, |source| source.switch(&id))
+        with_environment(state, environment, tool, |source| {
+            source.switch_with_auth(&id, &auth)
+        })
     })
     .await
 }
@@ -101,18 +208,59 @@ pub async fn switch_environment_provider(
 #[tauri::command]
 pub async fn save_environment_provider(
     state: tauri::State<'_, crate::store::AppState>,
+    codex_oauth: tauri::State<'_, super::CodexOAuthState>,
     environment: EnvironmentSelection,
     tool: EnvironmentTool,
     provider: crate::provider::Provider,
     editor: Option<crate::services::provider::EditorSave>,
     adding: bool,
 ) -> Result<crate::services::provider::ProviderMutationResult, String> {
+    let auth = prepare_environment_auth(
+        &state,
+        &codex_oauth,
+        environment,
+        tool,
+        None,
+        Some(provider.clone()),
+        adding,
+    )
+    .await?;
     super::run_db_task(&state, move |state| {
         with_environment(state, environment, tool, |source| {
-            source.save(provider, editor, adding)
+            source.save_with_auth(provider, editor, adding, &auth)
         })
     })
     .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn prepare_environment_auth(
+    state: &tauri::State<'_, crate::store::AppState>,
+    oauth: &super::CodexOAuthState,
+    environment: EnvironmentSelection,
+    tool: EnvironmentTool,
+    id: Option<String>,
+    draft: Option<crate::provider::Provider>,
+    adding: bool,
+) -> Result<crate::services::provider::codex_direct::Prepared, String> {
+    let input = super::run_db_task(state, move |state| {
+        with_environment(state, environment, tool, |source| {
+            source.codex_auth_input(id.as_deref(), draft.as_ref(), adding)
+        })
+    })
+    .await?;
+    if let Some((context, previous, target)) = input {
+        crate::services::provider::codex_direct::Prepared::for_environment(
+            &oauth.0,
+            &context,
+            previous.as_ref(),
+            target.as_ref(),
+        )
+        .await
+        .map_err(|e| e.to_string())
+    } else {
+        Ok(Default::default())
+    }
 }
 
 #[tauri::command]

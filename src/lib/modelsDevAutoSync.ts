@@ -1,4 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
+import { executionEnvironmentSnapshot } from "@/lib/executionEnvironment";
 import { usageApi } from "@/lib/api/usage";
 import { fetchModelInfoDev } from "@/lib/modelInfoDev";
 import { fetchModelsDev } from "@/lib/modelsDev";
@@ -154,6 +155,15 @@ let startupSync: Promise<ModelsDevSyncResult> | null = null;
 
 /** Run once per renderer and at most once per interval across WebView rebuilds. */
 export function syncModelsDevPricingOnStartup(): Promise<ModelsDevSyncResult> {
+  if (executionEnvironmentSnapshot().enabled) {
+    return Promise.resolve({
+      skipped: true,
+      selected: 0,
+      imported: 0,
+      changed: 0,
+      syncedAt: null,
+    });
+  }
   if (!startupSync) {
     lastStartupSyncSource = DEFAULT_MODEL_CATALOG_SOURCE;
     startupSync = syncModelsDevPricing(undefined, false, {

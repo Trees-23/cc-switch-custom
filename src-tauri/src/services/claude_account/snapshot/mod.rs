@@ -138,7 +138,7 @@ pub fn account_slot(data_dir: &Path, account: &str) -> Option<Slot> {
 }
 
 /// [`account_slot`] 的判断本体：默认槽位、凭据存储、账号目录的查法都由调用方给，测试里换成假的。
-fn resolve_slot(
+pub(crate) fn resolve_slot(
     account: &str,
     default: &Slot,
     store: &dyn CredentialStore,

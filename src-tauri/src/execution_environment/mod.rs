@@ -4,7 +4,9 @@
 //! existing single-environment switch remains unchanged until its callers can
 //! pass a context through the complete operation, including auth and recovery.
 
+pub(crate) mod acceptance;
 pub mod registry;
+pub(crate) mod runtime_policy;
 mod transaction;
 
 use std::path::{Component, Path, PathBuf};

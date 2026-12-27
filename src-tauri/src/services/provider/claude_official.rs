@@ -208,6 +208,9 @@ pub fn recover_login_switch(db: &Database) {
 /// 用新登录换掉默认槽位里的旧登录（旧的可能已过期或被吊销，否则重新登录了 `claude` 还是用
 /// 不了）。登录成功本身不受影响，这里失败只记日志。
 pub fn replace_live_login(account: &str, dir: &std::path::Path) {
+    if crate::execution_environment::registry::preview_enabled() {
+        return;
+    }
     if !snapshot::active() {
         return;
     }
@@ -274,6 +277,9 @@ pub async fn refresh_live_after_account_change(
     state: &AppState,
     _accounts: &ClaudeAccountManager,
 ) -> Result<(), String> {
+    if crate::execution_environment::registry::preview_enabled() {
+        return Ok(());
+    }
     let app = AppType::Claude;
     let _guard = crate::mode::controller::lock_settled(state, &app)
         .await

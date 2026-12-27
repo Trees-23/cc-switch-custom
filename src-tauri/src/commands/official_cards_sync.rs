@@ -34,6 +34,14 @@ pub(super) async fn sync_saved_accounts<R: tauri::Runtime>(
     edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
     adopt_unbound_official: bool,
 ) -> Result<(Vec<OfficialAccountEntry>, usize), String> {
+    if crate::execution_environment::registry::preview_enabled() {
+        return Ok((
+            collect_saved_official_accounts(app, app_type, edition)
+                .await
+                .unwrap_or_default(),
+            0,
+        ));
+    }
     if crate::services::provider::official_account_cards::auth_provider_for_app(app_type).is_none()
     {
         return Ok((Vec::new(), 0));

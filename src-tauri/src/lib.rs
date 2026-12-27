@@ -53,6 +53,9 @@ mod mcode_config;
 mod mcp;
 pub mod mode;
 mod model_capabilities;
+#[cfg(test)]
+#[path = "execution_environment/acceptance_seed.rs"]
+mod native_acceptance_fixture;
 mod omp_config;
 mod openclaw_config;
 mod opencode_config;
@@ -332,6 +335,10 @@ fn handle_deeplink_url(
     if !url_str.starts_with("ccswitch://") {
         return false;
     }
+    if crate::execution_environment::registry::preview_enabled() {
+        log::warn!("双环境模式未导入缺少环境身份的深链接");
+        return true;
+    }
 
     log::info!(
         "✓ Deep link URL detected from {source}: {}",
@@ -481,6 +488,9 @@ fn handle_second_instance(app: &tauri::AppHandle, args: Vec<String>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut native_context = tauri::generate_context!();
+    crate::execution_environment::acceptance::configure(&mut native_context)
+        .expect("原生验收实例隔离检查失败");
     // WebKit caches its process-wide renderer settings before creating the first view.
     #[cfg(target_os = "linux")]
     let rendering = linux_rendering::configure_environment();
@@ -822,6 +832,10 @@ pub fn run() {
 
             let app_state = AppState::new(db);
 
+            if crate::execution_environment::registry::preview_enabled() {
+                crate::commands::execution_environment::recover_on_startup(&app_state);
+            }
+
             // 设置 AppHandle 用于代理故障转移时的 UI 更新
             app_state.proxy_service.set_app_handle(app.handle().clone());
 
@@ -849,7 +863,7 @@ pub fn run() {
             // 1.1. Skills 统一管理迁移：当数据库迁移到 v3 结构后，自动从各应用目录导入到 SSOT
             // 触发条件由 schema 迁移设置 settings.skills_ssot_migration_pending = true 控制。
             match app_state.db.get_setting("skills_ssot_migration_pending") {
-                Ok(Some(flag)) if flag == "true" || flag == "1" => {
+                Ok(Some(flag)) if !crate::execution_environment::registry::preview_enabled() && (flag == "true" || flag == "1") => {
                     // 安全保护：如果用户已经有 v3 结构的 Skills 数据，就不要自动清空重建。
                     let has_existing = app_state
                         .db
@@ -943,12 +957,14 @@ pub fn run() {
                 }
             }
 
-            match app_state.db.init_default_official_providers() {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Seeded {count} official provider(s)");
+            if !crate::execution_environment::registry::preview_enabled() {
+                match app_state.db.init_default_official_providers() {
+                    Ok(count) if count > 0 => {
+                        log::info!("✓ Seeded {count} official provider(s)");
+                    }
+                    Ok(_) => {}
+                    Err(e) => log::warn!("✗ Failed to seed official providers: {e}"),
                 }
-                Ok(_) => {}
-                Err(e) => log::warn!("✗ Failed to seed official providers: {e}"),
             }
 
             if !crate::execution_environment::registry::preview_enabled() {
@@ -1039,6 +1055,7 @@ pub fn run() {
                 log::info!("✓ First-run welcome notice pending");
             }
 
+            if !crate::execution_environment::registry::preview_enabled() {
             // 尚未手动选过 WorkBuddy 版本且本机只安装了其中一版时，自动固定为该版本，
             // 避免非中文界面的老用户升级后按默认语言规则被切到另一版。
             if let Some(edition) = crate::workbuddy_config::init_edition_from_installed() {
@@ -1206,6 +1223,7 @@ pub fn run() {
                 }
             }
 
+            }
             // 迁移旧的 app_config_dir 配置到 Store
             if let Err(e) = app_store::migrate_app_config_dir_from_settings(app.handle()) {
                 log::warn!("迁移 app_config_dir 失败: {e}");
@@ -1331,6 +1349,7 @@ pub fn run() {
             macos_tray_menu::install(&_tray);
             #[cfg(target_os = "windows")]
             tray_compat::install(app.handle());
+            if !crate::execution_environment::registry::preview_enabled() {
             crate::services::auto_sync::start_worker::<
                 crate::services::webdav_auto_sync::WebDavAutoSync,
             >(app_state.db.clone(), app.handle().clone());
@@ -1338,6 +1357,7 @@ pub fn run() {
                 app_state.db.clone(),
                 app.handle().clone(),
             );
+            }
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
             app.manage(app_state);
             app.manage(services::desktop_app::DesktopApps::default());
@@ -1400,13 +1420,13 @@ pub fn run() {
                 ));
                 app.manage(commands::CodebuddyAccountState(manager.clone()));
                 // 上次退出时终端登录还没登完：删掉 CC Switch 写的登出标记，恢复原来的登录
-                tauri::async_runtime::spawn(async move {
+                if !crate::execution_environment::registry::preview_enabled() { tauri::async_runtime::spawn(async move {
                     match manager.recover_stale_marker().await {
                         Ok(true) => log::info!("[CodebuddyAccount] 已恢复上次未完成登录前的登录"),
                         Ok(false) => {}
                         Err(error) => log::warn!("[CodebuddyAccount] 恢复上次登录前的登出标记失败: {error}"),
                     }
-                });
+                }); }
             }
 
             // Claude Code 官方订阅账号（授权中心加号；每个账号一个 CLAUDE_CONFIG_DIR）
@@ -1458,13 +1478,16 @@ pub fn run() {
             }
 
             // 自动更新：开关打开时后台定时检查并下载新版本（装不装由用户确认）
-            crate::app_update::spawn_background_loop(app.handle().clone());
+            if !crate::execution_environment::registry::preview_enabled() {
+                crate::app_update::spawn_background_loop(app.handle().clone());
+            }
 
             // 异常退出恢复 + 代理状态自动恢复
             let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = app_handle.state::<AppState>();
 
+                if !crate::execution_environment::registry::preview_enabled() {
                 // 必须排在 auto-extract 之前：先把历史泄漏进 Gemini 共享片段的凭据
                 // 清干净，否则紧接着的提取会基于被污染的 live 再写一遍。
                 if let Err(e) =
@@ -1524,6 +1547,10 @@ pub fn run() {
                     });
                 }
 
+                }
+                if crate::execution_environment::registry::preview_enabled() {
+                    crate::tray::mark_startup_settled(&app_handle);
+                }
                 // Backup and log maintenance can hold the database lock for a
                 // long time. Keep disk work off both the UI and async workers.
                 // The first interval tick runs startup maintenance; later ticks
@@ -1553,6 +1580,7 @@ pub fn run() {
                     const SESSION_SYNC_INTERVAL_SECS: u64 = 10 * 60;
 
                     async fn run_session_sync(db: std::sync::Arc<crate::database::Database>, backfill: bool) {
+                        if crate::execution_environment::registry::preview_enabled() { return; }
                         // 手动扫描模式下跳过定时扫描；backfill 轮（启动首轮）仍进入，
                         // 费用回填只修补数据库既有行（含代理记账行），不读会话文件
                         if !backfill && !crate::settings::get_settings().session_auto_sync_enabled {
@@ -1663,12 +1691,19 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+            let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             commands::get_execution_environment_legacy_plan,
             commands::get_execution_environments,
             commands::get_environment_providers,
             commands::get_environment_subscription_quota,
             commands::get_environment_claude_default_plan,
+            commands::get_environment_claude_login_switch,
+            commands::get_environment_claude_account_quota,
+            commands::get_environment_codex_account_quota,
+            commands::import_environment_default_config,
+            commands::read_environment_live_provider_settings,
+            commands::open_environment_provider_terminal,
             commands::get_environment_provider_mode,
             commands::query_environment_provider_usage,
             commands::test_environment_usage_script,
@@ -2107,10 +2142,19 @@ pub fn run() {
             commands::delete_daily_memory_file,
             commands::search_daily_memory_files,
             commands::open_workspace_directory,
-        ]);
+            ];
+            move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+                if !crate::execution_environment::runtime_policy::command_allowed(invoke.message.command(), crate::execution_environment::registry::preview_enabled()) {
+                    log::debug!("环境运行时拒绝未适配入口: {}", invoke.message.command());
+                    invoke.resolver.reject("此全局功能尚未指定执行环境，双环境模式下未执行操作");
+                    return true;
+                }
+                handler(invoke)
+            }
+        });
 
     let app = builder
-        .build(tauri::generate_context!())
+        .build(native_context)
         .expect("error while running tauri application");
 
     app.run(|app_handle, event| {

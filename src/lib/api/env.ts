@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { executionEnvironmentSnapshot } from "@/lib/executionEnvironment";
 import type { EnvConflict, BackupInfo } from "@/types/env";
 
 /**
@@ -13,6 +14,7 @@ import type { EnvConflict, BackupInfo } from "@/types/env";
 export async function checkEnvConflicts(
   appType: string,
 ): Promise<EnvConflict[]> {
+  if (executionEnvironmentSnapshot().enabled) return [];
   return invoke<EnvConflict[]>("check_env_conflicts", { app: appType });
 }
 
@@ -45,6 +47,10 @@ let inflightCheckAllEnvConflicts: Promise<
 export async function checkAllEnvConflicts(): Promise<
   Record<string, EnvConflict[]>
 > {
+  // The legacy scan checks the host registry/shell, not the selected target.
+  if (executionEnvironmentSnapshot().enabled) {
+    return Object.fromEntries(ENV_CHECK_APPS.map((app) => [app, []]));
+  }
   inflightCheckAllEnvConflicts ??= (async () => {
     const results: Record<string, EnvConflict[]> = {};
 

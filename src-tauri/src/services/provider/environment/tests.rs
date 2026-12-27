@@ -3,7 +3,7 @@ use crate::execution_environment::EnvironmentId;
 use serde_json::json;
 use std::fs;
 
-fn fixture() -> (tempfile::TempDir, EnvironmentContext, Database) {
+pub(super) fn fixture() -> (tempfile::TempDir, EnvironmentContext, Database) {
     let dir = tempfile::tempdir().unwrap();
     let context = EnvironmentContext::new(
         EnvironmentId::Windows,
@@ -16,7 +16,7 @@ fn fixture() -> (tempfile::TempDir, EnvironmentContext, Database) {
     (dir, context, Database::memory().unwrap())
 }
 
-fn claude(id: &str) -> Provider {
+pub(super) fn claude(id: &str) -> Provider {
     Provider::with_id(
         id.into(),
         format!("Source {id}"),
@@ -25,7 +25,7 @@ fn claude(id: &str) -> Provider {
     )
 }
 
-fn codex(id: &str) -> Provider {
+pub(super) fn codex(id: &str) -> Provider {
     Provider::with_id(
         id.into(),
         format!("Source {id}"),
@@ -34,7 +34,7 @@ fn codex(id: &str) -> Provider {
     )
 }
 
-fn service<'a>(
+pub(super) fn service<'a>(
     db: &'a Database,
     context: &'a EnvironmentContext,
     tool: EnvironmentTool,
@@ -46,6 +46,158 @@ fn service<'a>(
         legacy_current: None,
         legacy_proxy_attached: false,
     }
+}
+
+#[test]
+fn environment_import_and_terminal_planning_do_not_rewrite_the_client_or_other_library() {
+    let (_dir, context, db) = fixture();
+    let (_other_dir, other_context, _) = fixture();
+    let directory = context.directory(EnvironmentTool::Claude);
+    fs::create_dir_all(directory).unwrap();
+    let original = br#"{"env":{"ANTHROPIC_AUTH_TOKEN":"synthetic-live","ANTHROPIC_MODEL":"synthetic-model"},"permissions":{"allow":["Read"]}}"#;
+    fs::write(directory.join("settings.json"), original).unwrap();
+    let source = service(&db, &context, EnvironmentTool::Claude);
+    assert!(source.import_live().unwrap());
+    assert_eq!(source.snapshot().unwrap().current_provider_id, "default");
+    assert_eq!(fs::read(directory.join("settings.json")).unwrap(), original);
+    assert!(db.get_all_providers(&AppType::Claude).unwrap().is_empty());
+    assert!(service(&db, &other_context, EnvironmentTool::Claude)
+        .snapshot()
+        .unwrap()
+        .providers
+        .is_empty());
+    let snapshot = fs::read(source.library_path()).unwrap();
+    let plan = source.terminal_input("default").unwrap();
+    assert_eq!(plan.context.id(), context.id());
+    assert_eq!(
+        plan.provider.settings_config["env"]["ANTHROPIC_AUTH_TOKEN"],
+        "synthetic-live"
+    );
+    assert!(plan.current);
+    assert!(!source.import_live().unwrap());
+    assert_eq!(fs::read(source.library_path()).unwrap(), snapshot);
+    assert_eq!(fs::read(directory.join("settings.json")).unwrap(), original);
+}
+
+#[test]
+fn environment_codex_import_keeps_official_tokens_out_of_supplier_rows() {
+    let (_dir, context, db) = fixture();
+    let directory = context.directory(EnvironmentTool::Codex);
+    fs::create_dir_all(directory).unwrap();
+    fs::write(directory.join("config.toml"), "model='synthetic'\n").unwrap();
+    let login = json!({"auth_mode":"chatgpt", "tokens":{"access_token":"synthetic-official-access", "refresh_token":"synthetic-official-refresh"}});
+    fs::write(directory.join("auth.json"), login.to_string()).unwrap();
+    let source = service(&db, &context, EnvironmentTool::Codex);
+    assert!(source.import_live().unwrap());
+    let snapshot = source.snapshot().unwrap();
+    assert!(snapshot.providers["default"].has_official_category());
+    assert_eq!(
+        snapshot.providers["default"].settings_config["auth"],
+        json!({})
+    );
+    assert!(!fs::read_to_string(source.library_path())
+        .unwrap()
+        .contains("synthetic-official"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(directory.join("auth.json")).unwrap()).unwrap(),
+        login
+    );
+}
+
+#[test]
+fn environment_codex_terminal_resolves_catalogs_against_its_linux_directory() {
+    let mut row = codex("session");
+    let text = row.settings_config["config"].as_str().unwrap().to_owned();
+    row.settings_config["config"] = json!(format!("model_catalog_json='models.json'\n{text}"));
+    let launch = super::super::codex_terminal::terminal_launch_in_environment(
+        &row,
+        "",
+        false,
+        "/home/synthetic/.codex",
+    )
+    .unwrap();
+    assert!(launch
+        .overrides
+        .iter()
+        .any(|value| value.contains("/home/synthetic/.codex/models.json")));
+    assert!(launch
+        .env
+        .iter()
+        .any(|(key, value)| *key == "CODEX_HOME"
+            && value.as_deref() == Some("/home/synthetic/.codex")));
+}
+
+#[tokio::test]
+async fn environment_codex_managed_switch_checks_its_own_token_generation() {
+    use crate::proxy::providers::codex_oauth_auth::CodexOAuthManager;
+    use std::sync::Arc;
+    let (_dir, context, db) = fixture();
+    let (_other_dir, other_context, _) = fixture();
+    let vault = tempfile::tempdir().unwrap();
+    let manager = Arc::new(CodexOAuthManager::new(vault.path().to_path_buf()));
+    let id_token = crate::codex_config::test_codex_id_token("synthetic-subject");
+    manager
+        .add_test_account_with_workspace_and_access_token(
+            "managed-a",
+            "synthetic-workspace",
+            "synthetic-access",
+            Some(&id_token),
+        )
+        .await
+        .unwrap();
+    let mut official = Provider::with_id(
+        "official".into(),
+        "Official".into(),
+        json!({"auth":{},"config":""}),
+        None,
+    );
+    official.category = Some("official".into());
+    official.meta = Some(
+        serde_json::from_value(
+            json!({"authBinding":{"source":"managed_account","authProvider":"codex_oauth","accountId":"managed-a"}}),
+        )
+        .unwrap(),
+    );
+    db.save_provider(&AppType::Codex, &official).unwrap();
+    let relay = codex("relay");
+    db.save_provider(&AppType::Codex, &relay).unwrap();
+    let source = service(&db, &context, EnvironmentTool::Codex);
+    let prepared =
+        codex_direct::Prepared::for_environment(&manager, &context, None, Some(&official))
+            .await
+            .unwrap();
+    source.switch_with_auth("official", &prepared).unwrap();
+    assert!(crate::codex_config::read_environment_codex_managed_refresh(
+        &other_context,
+        "managed-a"
+    )
+    .unwrap()
+    .is_none());
+    let old = fs::read(context.directory(EnvironmentTool::Codex).join("auth.json")).unwrap();
+    let prepared =
+        codex_direct::Prepared::for_environment(&manager, &context, Some(&official), Some(&relay))
+            .await
+            .unwrap();
+    let mut rotated: Value = serde_json::from_slice(&old).unwrap();
+    rotated["tokens"]["refresh_token"] = json!("synthetic-cli-rotated");
+    fs::write(
+        context.directory(EnvironmentTool::Codex).join("auth.json"),
+        rotated.to_string(),
+    )
+    .unwrap();
+    assert!(source.switch_with_auth("relay", &prepared).is_err());
+    assert_eq!(source.snapshot().unwrap().current_provider_id, "official");
+    fs::write(
+        context.directory(EnvironmentTool::Codex).join("auth.json"),
+        &old,
+    )
+    .unwrap();
+    source.switch_with_auth("relay", &prepared).unwrap();
+    assert!(!context
+        .directory(EnvironmentTool::Codex)
+        .join("auth.json")
+        .exists());
+    assert!(!other_context.directory(EnvironmentTool::Codex).exists());
 }
 
 #[test]

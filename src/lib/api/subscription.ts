@@ -19,13 +19,29 @@ export const subscriptionApi = {
           tool: environmentTool(tool),
         })
       : invoke("get_subscription_quota", { tool, ...options }),
-  getCodexOauthQuota: (accountId: string | null): Promise<SubscriptionQuota> =>
-    invoke("get_codex_oauth_quota", { accountId }),
+  getCodexOauthQuota: (
+    accountId: string | null,
+    target: "windows" | "wsl" | null | undefined = environmentFor("codex"),
+  ): Promise<SubscriptionQuota> =>
+    target
+      ? invoke("get_environment_codex_account_quota", {
+          environment: target,
+          accountId,
+        })
+      : invoke("get_codex_oauth_quota", { accountId }),
   getXaiOauthQuota: (accountId: string | null): Promise<SubscriptionQuota> =>
     invoke("get_xai_oauth_quota", { accountId }),
   /** 绑了账号的 Claude 官方卡：按那个账号自己的登录查，带上它的套餐 */
-  getClaudeAccountQuota: (accountId: string): Promise<ClaudeAccountQuota> =>
-    invoke("get_claude_account_quota", { accountId }),
+  getClaudeAccountQuota: (
+    accountId: string,
+    target: "windows" | "wsl" | null | undefined = environmentFor("claude"),
+  ): Promise<ClaudeAccountQuota> =>
+    target
+      ? invoke("get_environment_claude_account_quota", {
+          environment: target,
+          accountId,
+        })
+      : invoke("get_claude_account_quota", { accountId }),
   /** Claude Code 默认登录的套餐（没绑账号的官方卡显示） */
   getClaudeDefaultPlan: (
     target: "windows" | "wsl" | null | undefined = environmentFor("claude"),

@@ -255,7 +255,14 @@ export const providersApi = {
   },
 
   async importDefault(appId: AppId): Promise<boolean> {
-    refuseUnscopedEnvironmentAction(appId);
+    const environment = environmentFor(appId);
+    if (environment)
+      return runEnvironmentMutation(() =>
+        invoke("import_environment_default_config", {
+          environment,
+          tool: environmentTool(appId),
+        }),
+      );
     return await invoke("import_default_config", { app: appId });
   },
 
@@ -329,7 +336,18 @@ export const providersApi = {
   ): Promise<boolean> {
     const { cwd, skipPermissions, extraArgs, agyUseCurrentLogin } =
       options ?? {};
-    refuseUnscopedEnvironmentAction(appId);
+    const environment = environmentFor(appId);
+    if (environment)
+      return runEnvironmentMutation(() =>
+        invoke("open_environment_provider_terminal", {
+          environment,
+          tool: environmentTool(appId),
+          id: providerId,
+          cwd,
+          skipPermissions,
+          extraArgs,
+        }),
+      );
     return await invoke("open_provider_terminal", {
       providerId,
       app: appId,

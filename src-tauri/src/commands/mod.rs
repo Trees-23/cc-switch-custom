@@ -1,7 +1,7 @@
 mod agy_account;
 mod auth;
 mod balance;
-mod claude_account;
+pub(crate) mod claude_account;
 mod codebuddy_account;
 mod codex_oauth;
 mod coding_plan;
@@ -13,7 +13,7 @@ mod deeplink;
 mod desktop_app;
 mod dsh;
 mod env;
-mod execution_environment;
+pub(crate) mod execution_environment;
 mod failover;
 mod global_proxy;
 mod hermes;

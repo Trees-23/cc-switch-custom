@@ -155,6 +155,110 @@ pub(crate) struct Prepared {
     /// 钥匙串里 Codex 的登录，在拿锁之前读好（见 [`prepare_official_rows`]）：钥匙串不归
     /// 写锁管，`security` 还可能弹出授权对话框，不能让写锁等着用户点。锁里没有就当读不出。
     keychain: Option<CodexKeychainLogin>,
+    environment_current: Option<Option<String>>,
+    environment_context: Option<String>,
+}
+
+impl Prepared {
+    pub(crate) fn validate_environment(
+        &self,
+        context: &crate::execution_environment::EnvironmentContext,
+        previous: Option<&Provider>,
+        target: Option<&Provider>,
+    ) -> Result<(), AppError> {
+        if self
+            .environment_context
+            .as_ref()
+            .is_some_and(|expected| expected != &Self::context_key(context))
+        {
+            return Err(AppError::Message(
+                "准备认证期间环境绑定已变化，请重试".into(),
+            ));
+        }
+        if self
+            .environment_current
+            .as_ref()
+            .is_some_and(|expected| expected.as_deref() != previous.map(|p| p.id.as_str()))
+        {
+            return Err(AppError::Message(
+                "准备认证期间该环境的使用配置已变化，请重试".into(),
+            ));
+        }
+        if target
+            .and_then(managed_account)
+            .as_ref()
+            .is_some_and(|account| self.target_login.as_ref().map(|(id, _)| id) != Some(account))
+        {
+            return Err(AppError::Message(
+                "此托管账号尚未完成所选环境的认证准备".into(),
+            ));
+        }
+        if let Some(account) = previous
+            .and_then(managed_account)
+            .filter(|id| Some(id) != target.and_then(managed_account).as_ref())
+        {
+            if self.outgoing.as_ref().map(|(id, _)| id) != Some(&account) {
+                return Err(AppError::Message(
+                    "原托管账号尚未完成所选环境的令牌校验".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn for_environment(
+        manager: &Arc<CodexOAuthManager>,
+        context: &crate::execution_environment::EnvironmentContext,
+        previous: Option<&Provider>,
+        target: Option<&Provider>,
+    ) -> Result<Self, AppError> {
+        let account = target.filter(|p| is_official(p)).and_then(managed_account);
+        let outgoing = if let Some(id) = previous
+            .and_then(managed_account)
+            .filter(|id| Some(id) != account.as_ref())
+        {
+            let guard = manager
+                .prepare_live_auth_for_account_switch_away_in(&id, Some(context))
+                .await
+                .map_err(|e| AppError::Message(e.to_string()))?;
+            Some((id, guard))
+        } else {
+            None
+        };
+        let target_login = if let Some(id) = account {
+            let bundle = manager
+                .get_valid_token_bundle_in(&id, Some(context))
+                .await
+                .map_err(|e| AppError::Message(e.to_string()))?;
+            let auth = super::live::codex_managed_oauth_live_auth(
+                &bundle.chatgpt_account_id,
+                &bundle.access_token,
+                bundle.id_token.as_deref(),
+                &bundle.refresh_token,
+                &bundle.last_refresh,
+            );
+            Some((id, auth))
+        } else {
+            None
+        };
+        Ok(Self {
+            outgoing,
+            target_login,
+            environment_current: Some(previous.map(|p| p.id.clone())),
+            environment_context: Some(Self::context_key(context)),
+            ..Default::default()
+        })
+    }
+
+    fn context_key(context: &crate::execution_environment::EnvironmentContext) -> String {
+        format!(
+            "{}:{}",
+            context.device_store().state_path().display(),
+            crate::live::engine::sha256_hex(
+                &serde_json::to_vec(context).expect("serializable environment")
+            )
+        )
+    }
 }
 
 fn target_provider<'a>(target: &Target<'a>) -> Option<&'a Provider> {
@@ -655,11 +759,21 @@ pub(crate) fn plan_in_environment(
     target: &Target<'_>,
     providers: &indexmap::IndexMap<String, Provider>,
 ) -> Result<Planned, AppError> {
+    plan_in_environment_with_auth(db, owner, target, providers, &Prepared::default())
+}
+
+pub(crate) fn plan_in_environment_with_auth(
+    db: &Database,
+    owner: &Owner<'_>,
+    target: &Target<'_>,
+    providers: &indexmap::IndexMap<String, Provider>,
+    prepared: &Prepared,
+) -> Result<Planned, AppError> {
     plan_with_facts(
         db,
         owner,
         target,
-        &Prepared::default(),
+        prepared,
         row_facts_for(providers.values()),
     )
 }
@@ -1335,9 +1449,11 @@ pub(crate) fn run_with_edits(
     run_with_io(db, op, planned, prepared, pending, edits, None)
 }
 
-pub(crate) fn run_in_environment(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_in_environment_with_auth(
     db: &Database,
     planned: Planned,
+    prepared: &Prepared,
     pending: PendingTarget,
     edits: Option<&super::editor_toml::TomlEdits>,
     context: &crate::execution_environment::EnvironmentContext,
@@ -1348,7 +1464,7 @@ pub(crate) fn run_in_environment(
         db,
         op::SWITCH,
         planned,
-        &Prepared::default(),
+        prepared,
         pending,
         edits,
         Some((context, write, extra)),
@@ -1388,7 +1504,7 @@ fn run_with_io(
     };
 
     // 切走的托管账号：采纳之后 CLI 又刷新了就停下，免得删掉新 token。
-    if let Some((account, outgoing)) = &prepared.outgoing {
+    if let Some((account, outgoing)) = prepared.outgoing.as_ref().filter(|_| scoped.is_none()) {
         outgoing.ensure_unchanged(account)?;
     }
 
@@ -1404,7 +1520,49 @@ fn run_with_io(
     let live_auth = auth_pre
         .as_deref()
         .map(|bytes| serde_json::from_slice::<Value>(bytes).unwrap_or(Value::Null));
-    let live_is_managed = live_is_managed(prepared, live_auth.as_ref());
+    let live_is_managed = if let Some((context, write, _)) = scoped {
+        write.validate_file(&store.file("codex-managed-oauth-live-auth.json"))?;
+        if let Some((account, CodexLiveAuthSwitchGuard::ExistingAccount(Some(expected)))) =
+            &prepared.outgoing
+        {
+            let same_account = live_auth
+                .as_ref()
+                .map(|auth| {
+                    crate::codex_config::codex_auth_matches_environment_managed_oauth(
+                        context, auth, account,
+                    )
+                })
+                .transpose()?
+                .unwrap_or(false);
+            if !same_account
+                || live_auth
+                    .as_ref()
+                    .and_then(|auth| auth.pointer("/tokens/refresh_token"))
+                    .and_then(Value::as_str)
+                    != Some(expected.as_str())
+            {
+                return Err(AppError::Message(
+                    "该环境的 Codex 登录在认证准备后已刷新，请重试".into(),
+                ));
+            }
+        }
+        let mut matched = false;
+        for account in prepared
+            .outgoing
+            .iter()
+            .map(|(id, _)| id)
+            .chain(prepared.target_login.iter().map(|(id, _)| id))
+        {
+            if let Some(auth) = &live_auth {
+                matched |= crate::codex_config::codex_auth_matches_environment_managed_oauth(
+                    context, auth, account,
+                )?;
+            }
+        }
+        matched
+    } else {
+        live_is_managed(prepared, live_auth.as_ref())
+    };
     let outgoing_missing = prepared
         .outgoing
         .as_ref()

@@ -223,6 +223,124 @@ pub(crate) struct CodexManagedLiveRefresh {
     pub(crate) chatgpt_account_id: String,
 }
 
+/// Caller holds the explicit environment's read/write lock. Never migrates or
+/// consults the legacy marker, which can belong to a different live directory.
+pub(crate) fn codex_auth_matches_environment_managed_oauth(
+    context: &crate::execution_environment::EnvironmentContext,
+    auth: &Value,
+    account_id: &str,
+) -> Result<bool, AppError> {
+    let marker_path = context
+        .device_store()
+        .file("codex-managed-oauth-live-auth.json");
+    let Some(marker) = crate::live::engine::read_current(&marker_path)? else {
+        return Ok(false);
+    };
+    let marker: Value = serde_json::from_slice(&marker)
+        .map_err(|_| AppError::Message("环境托管账号标记损坏".into()))?;
+    let Some(expected) = codex_managed_oauth_marker_bytes(auth, account_id)? else {
+        return Ok(false);
+    };
+    let expected: Value =
+        serde_json::from_slice(&expected).map_err(|e| AppError::Message(e.to_string()))?;
+    Ok(marker == expected)
+}
+
+pub(crate) fn read_environment_codex_managed_refresh(
+    context: &crate::execution_environment::EnvironmentContext,
+    account_id: &str,
+) -> Result<Option<CodexManagedLiveRefresh>, AppError> {
+    use crate::execution_environment::{EnvironmentTool, EnvironmentWrite};
+    let read = EnvironmentWrite::inspect(context, EnvironmentTool::Codex)?;
+    let auth_path = context.directory(EnvironmentTool::Codex).join("auth.json");
+    read.validate_file(&auth_path)?;
+    read.validate_file(
+        &context
+            .device_store()
+            .file("codex-managed-oauth-live-auth.json"),
+    )?;
+    let Some(bytes) = crate::live::engine::read_current(&auth_path)? else {
+        return Ok(None);
+    };
+    let auth: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| AppError::Message("环境 Codex 登录无法解析".into()))?;
+    if !codex_auth_matches_environment_managed_oauth(context, &auth, account_id)? {
+        return Ok(None);
+    }
+    let Some(refresh) = auth
+        .pointer("/tokens/refresh_token")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    else {
+        return Ok(None);
+    };
+    Ok(Some(CodexManagedLiveRefresh {
+        refresh_token: refresh.to_owned(),
+        id_token: auth
+            .pointer("/tokens/id_token")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        last_refresh_ms: auth
+            .get("last_refresh")
+            .and_then(Value::as_str)
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|t| t.timestamp_millis()),
+        chatgpt_account_id: extract_codex_managed_oauth_account_id(&auth)
+            .ok_or_else(|| AppError::Message("登录缺少 workspace".into()))?,
+    }))
+}
+
+pub(crate) fn sync_environment_codex_managed_refresh(
+    context: &crate::execution_environment::EnvironmentContext,
+    account_id: &str,
+    expected_refresh: &str,
+    refreshed: &Value,
+) -> Result<bool, AppError> {
+    use crate::execution_environment::{EnvironmentTool, EnvironmentWrite};
+    use crate::live::patch::{Guarded, WholeFile};
+    let write = EnvironmentWrite::inspect(context, EnvironmentTool::Codex)?;
+    let auth_path = context.directory(EnvironmentTool::Codex).join("auth.json");
+    write.validate_file(&auth_path)?;
+    let Some(pre) = crate::live::engine::read_current(&auth_path)? else {
+        return Ok(false);
+    };
+    let auth: Value = serde_json::from_slice(&pre)
+        .map_err(|_| AppError::Message("环境 Codex 登录无法解析".into()))?;
+    if !codex_auth_matches_environment_managed_oauth(context, &auth, account_id)?
+        || auth
+            .pointer("/tokens/refresh_token")
+            .and_then(Value::as_str)
+            != Some(expected_refresh)
+    {
+        return Ok(false);
+    }
+    let marker = codex_managed_oauth_marker_bytes(refreshed, account_id)?
+        .ok_or_else(|| AppError::Message("新登录无法证明托管身份".into()))?;
+    let auth_patch = Guarded {
+        expected_pre: crate::live::engine::digest(Some(&pre)),
+        then: WholeFile::Write(crate::config::sorted_json_bytes(refreshed)?),
+    };
+    let marker_patch = WholeFile::Write(marker);
+    write.run(
+        &[
+            crate::mode::operation::FileChange {
+                file: crate::live::engine::LiveFile::private(auth_path),
+                patch: &auth_patch,
+            },
+            crate::mode::operation::FileChange {
+                file: crate::live::engine::LiveFile::private(
+                    context
+                        .device_store()
+                        .file("codex-managed-oauth-live-auth.json"),
+                ),
+                patch: &marker_patch,
+            },
+        ],
+        Default::default(),
+    )?;
+    Ok(true)
+}
+
 /// 测试用：Codex live 的四个文件（auth、config、模型目录、托管账号标记）的字节，用来断言
 /// 「被拒的操作没有改动任何文件」。
 #[cfg(test)]
