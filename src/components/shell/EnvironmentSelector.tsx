@@ -48,6 +48,8 @@ export function EnvironmentSelector({
             type="button"
             key={environment}
             aria-pressed={state.selection === environment}
+            aria-label={environment === "windows" ? "Windows" : "WSL"}
+            title={environment === "windows" ? "Windows" : "WSL"}
             disabled={blocked || (environment === "wsl" && !state.wslAvailable)}
             onClick={() => selectExecutionEnvironment(environment)}
             className={cn(
@@ -55,7 +57,11 @@ export function EnvironmentSelector({
               state.selection === environment ? "text-fg-1" : "text-fg-3",
             )}
           >
-            {environment === "windows" ? "Windows" : "WSL"}
+            {environment === "windows"
+              ? collapsed
+                ? "Win"
+                : "Windows"
+              : "WSL"}
           </button>
         ))}
       </div>

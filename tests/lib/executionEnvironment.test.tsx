@@ -48,6 +48,30 @@ afterEach(async () => {
 });
 
 describe("execution environment integration", () => {
+  it("uses Win in the collapsed sidebar and preserves the full accessible environment name", () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <EnvironmentSelector collapsed />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("button", { name: "Windows" })).toHaveTextContent(
+      /^Win$/,
+    );
+    expect(screen.getByRole("button", { name: "WSL" })).toHaveTextContent(
+      /^WSL$/,
+    );
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <EnvironmentSelector collapsed={false} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("button", { name: "Windows" })).toHaveTextContent(
+      /^Windows$/,
+    );
+  });
   it("BrimDeck import captures the viewed environment without switching a provider", async () => {
     call.mockResolvedValue(true);
     await providersApi.addToBrimDeck("source-id", "codex");
