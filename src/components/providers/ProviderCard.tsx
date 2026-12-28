@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { ProviderIconBox } from "@/components/ProviderIconBox";
 import { HoverTip } from "@/components/ui/hover-tip";
 import UsageFooter from "@/components/UsageFooter";
+import { hasNativeXinduUsage } from "@/lib/xinduUsage";
 import SubscriptionQuotaFooter from "@/components/SubscriptionQuotaFooter";
 import CopilotCliQuotaFooter from "@/components/CopilotCliQuotaFooter";
 import CopilotQuotaFooter from "@/components/CopilotQuotaFooter";
@@ -298,18 +299,20 @@ export function ProviderCard({
   const agyOfficialDefaultsOn =
     appId === "agy" && isOfficial && !provider.meta?.usage_script;
   // 绑了账号的官方卡（Codex / Claude / Grok）默认查额度，和 Kimi、agy 的账号卡一样（同托盘）
+  const nativeXindu = hasNativeXinduUsage(provider, appId);
   const usageEnabled =
-    provider.meta?.usage_script?.enabled ??
-    (isBoundCodexOfficial ||
-      Boolean(claudeBoundAccountId) ||
-      Boolean(grokBoundAccountId) ||
-      agyOfficialDefaultsOn);
+    nativeXindu ||
+    (provider.meta?.usage_script?.enabled ??
+      (isBoundCodexOfficial ||
+        Boolean(claudeBoundAccountId) ||
+        Boolean(grokBoundAccountId) ||
+        agyOfficialDefaultsOn));
   const supportsOfficialSubscription =
     isOfficial && appHas(appId, "officialSubscription");
   const isOfficialSubscriptionUsage =
-    agyOfficialDefaultsOn ||
+    !nativeXindu && (agyOfficialDefaultsOn ||
     provider.meta?.usage_script?.templateType ===
-      TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
+      TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION);
   const officialSubscriptionEnabled =
     supportsOfficialSubscription && usageEnabled && isOfficialSubscriptionUsage;
   // 没绑账号的 Claude 官方卡用 Claude Code 的默认登录：开了额度查询时，地址后面跟默认登录的套餐
@@ -418,7 +421,9 @@ export function ProviderCard({
       <span className={cn("shrink-0", className)}>· {subtitlePlan}</span>
     ) : null;
   // 获取用量数据以判断是否有多套餐，按用户配置刷新，不依赖供应商启用状态。
-  const autoQueryInterval = provider.meta?.usage_script?.autoQueryInterval ?? 0;
+  const autoQueryInterval = nativeXindu
+    ? 1
+    : (provider.meta?.usage_script?.autoQueryInterval ?? 0);
 
   // Copilot 额度由专用 footer 查询；展开判定必须复用脚本查询谓词，
   // 因为禁用的 React Query observer 仍会返回同 key 的旧缓存。
@@ -430,7 +435,7 @@ export function ProviderCard({
   });
 
   const isTokenPlan =
-    provider.meta?.usage_script?.templateType === "token_plan";
+    !nativeXindu && provider.meta?.usage_script?.templateType === "token_plan";
   // 官方订阅的额度窗口不能按普通多套餐展开；缓存残留的旧脚本结果同样不认。
   const hasMultiplePlans =
     scriptUsageActive &&

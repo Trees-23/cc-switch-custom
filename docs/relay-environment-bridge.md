@@ -1,5 +1,7 @@
 # BrimDeck 本机联动（个人二开）
 
+2026-12-28：新增精确 `https://xindu.xyz` 的内置余额及日期查询，适用Claude/Codex；卡片自动启用，无需生成脚本，旧通用 `/user/balance` 不再用于星渡。`/v1/usage` 一次响应供两端共用余额/实际费用/Token/请求数，缓存按环境/工具/供应商/凭证隔离；Key只在本进程内使用，401/缺字段不补零，拒绝重定向。其余站点与官方查询保留原行为。
+
 仅在 `CC_SWITCH_ENVIRONMENTS_PREVIEW=1` 时启用。官方 upstream 禁止推送；本分支仅发布到个人 origin。此功能仍限于 Claude/Codex 直连，未扩大原环境预览的其他写入边界。
 
 第八阶段增加正式二开启动配置：EXE 同目录的 `relay-profile.json` 显式指定 application/profileId/dataDirectory/updateMode=manual，数据根必须带对应 `.relay-data-owned` 标记；配置损坏或标记缺失时拒绝启动，不回退真实原版目录。有效配置自动启用双环境，不再需要预览环境变量。二开副本使用独立 Tauri 标识和 WebView 目录，系统用户 home 保持原值，Windows/WSL 工具路径不会被重定向到假用户目录。

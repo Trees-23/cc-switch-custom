@@ -676,6 +676,15 @@ pub async fn query_environment_provider_usage(
     if provider.uses_proxy_injected_oauth() {
         return Err("此供应商的路由认证未接入双环境直连模式".into());
     }
+    if crate::services::xindu_usage::supports(&provider,&tool.app_type()) {
+        let reading=crate::services::xindu_usage::query(&provider,&tool.app_type(),&context.id().storage_key()).await?;
+        let target=id.clone();let expected=serde_json::to_value(&provider).map_err(|_|"供应商配置无效")?;
+        let identity=context.id().storage_key();
+        run_db_task(&state,move|state|super::execution_environment::with_environment(state,environment,tool,|source|{
+            if source.context.id().storage_key()!=identity || serde_json::to_value(source.snapshot()?.providers.get(&target)).ok()!=Some(expected){return Err(AppError::Message("查询期间配置已变化，请刷新重试".into()));}Ok(())
+        })).await?;
+        return Ok(reading.balance);
+    }
     let official_script = provider
         .meta
         .as_ref()
@@ -807,6 +816,9 @@ async fn query_provider_usage_for_row(
     provider: Option<&Provider>,
     scoped: bool,
 ) -> Result<crate::provider::UsageResult, String> {
+    if let Some(provider)=provider.filter(|p|crate::services::xindu_usage::supports(p,&app_type)) {
+        return crate::services::xindu_usage::query(provider,&app_type,"legacy").await.map(|reading|reading.balance);
+    }
     let usage_script = provider
         .and_then(|p| p.meta.as_ref())
         .and_then(|m| m.usage_script.as_ref());

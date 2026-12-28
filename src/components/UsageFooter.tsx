@@ -1,3 +1,4 @@
+import { hasNativeXinduUsage } from "@/lib/xinduUsage";
 import React from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -131,10 +132,12 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   const { t } = useTranslation();
   const display = useQuotaDisplay();
   const isTokenPlan =
-    provider.meta?.usage_script?.templateType === "token_plan";
+    !hasNativeXinduUsage(provider,appId) && provider.meta?.usage_script?.templateType === "token_plan";
 
   // 按用户配置自动查询，未启用的供应商也可能在其他客户端产生用量。
-  const autoQueryInterval = provider.meta?.usage_script?.autoQueryInterval ?? 0;
+  const autoQueryInterval = hasNativeXinduUsage(provider, appId)
+    ? 1
+    : (provider.meta?.usage_script?.autoQueryInterval ?? 0);
 
   const {
     data: usage,
