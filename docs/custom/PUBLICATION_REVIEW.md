@@ -17,4 +17,3 @@ Operational profiles, real model credentials, user databases, private backups, b
 Secret scanning and contextual review reduce risk; they do not prove that every historical artifact is free of sensitive data and are not a security audit of dependencies or application behavior. This publishes source, not a universal installer, automatic update service, or private deployment backup. Existing maintainer scripts contain local assumptions and require adaptation.
 
 To reproduce, run `gitleaks git --redact=100 --log-opts="main feature/relay-environments"` and `gitleaks git --staged --redact=100`. Investigate new findings instead of adding broad exclusions. Keep redacted reports local. See [safe update prompt](SAFE_UPDATE_PROMPT.md).
-
