@@ -29,3 +29,10 @@ copilot-api
 .history
 CODEBUDDY.md
 mainWindow.js
+
+/output/
+/relay-profile.json
+**/relay-profile.json
+**/.relay-data-owned
+**/cc-switch-displays.json
+**/brimdeck-bridge.json
