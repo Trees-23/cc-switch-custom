@@ -8,6 +8,7 @@ pub(crate) fn command_allowed(command: &str, scoped: bool) -> bool {
         command,
         "get_execution_environment_legacy_plan"
             | "get_relay_delivery_status"
+            | "set_auto_launch"
             | "add_provider_to_brimdeck"
             | "get_execution_environments"
             | "get_environment_providers"
@@ -95,6 +96,8 @@ pub(crate) fn ui_settings_change_only(
         "theme",
         "showInTray",
         "minimizeToTrayOnClose",
+        "launchOnStartup",
+        "silentStartup",
         "useAppWindowControls",
         "showProviderSearch",
         "showProfileSwitcher",
@@ -145,6 +148,7 @@ mod tests {
         }
         assert!(command_allowed("switch_environment_provider", true));
         assert!(command_allowed("open_environment_provider_terminal", true));
+        assert!(command_allowed("set_auto_launch", true));
     }
 
     #[test]
@@ -155,6 +159,8 @@ mod tests {
         after.onboarding_tour_seen = Some(true);
         after.new_layout_notice_confirmed = Some(true);
         after.whats_new_seen_version = Some("4.0.61".into());
+        after.launch_on_startup = true;
+        after.silent_startup = true;
         assert!(ui_settings_change_only(&before, &after).unwrap());
         after.enable_local_proxy = !before.enable_local_proxy;
         assert!(!ui_settings_change_only(&before, &after).unwrap());

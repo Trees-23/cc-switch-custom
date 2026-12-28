@@ -17,7 +17,7 @@ fn get_macos_app_bundle_path(exe_path: &std::path::Path) -> Option<std::path::Pa
 
 /// 初始化 AutoLaunch 实例
 fn get_auto_launch() -> Result<AutoLaunch, AppError> {
-    let app_name = "CC Switch";
+    let app_name = startup_entry_name(crate::relay_delivery::active());
     let exe_path =
         std::env::current_exe().map_err(|e| AppError::Message(format!("无法获取应用路径: {e}")))?;
 
@@ -38,6 +38,10 @@ fn get_auto_launch() -> Result<AutoLaunch, AppError> {
         .map_err(|e| AppError::Message(format!("创建 AutoLaunch 失败: {e}")))?;
 
     Ok(auto_launch)
+}
+
+fn startup_entry_name(custom: bool) -> &'static str {
+    if custom { "Trees.CCSwitch.Relay" } else { "CC Switch" }
 }
 
 /// 启用开机自启
@@ -64,6 +68,13 @@ pub fn disable_auto_launch() -> Result<(), AppError> {
 mod tests {
     #[allow(unused_imports)]
     use super::*;
+
+    #[test]
+    fn environment_autostart_custom_entry_is_separate_from_official() {
+        assert_eq!(startup_entry_name(true), "Trees.CCSwitch.Relay");
+        assert_eq!(startup_entry_name(false), "CC Switch");
+        assert_ne!(startup_entry_name(true), startup_entry_name(false));
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
